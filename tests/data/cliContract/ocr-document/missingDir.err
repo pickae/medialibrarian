@@ -4,45 +4,45 @@ Usage:
     ocr-document [options] <input> <outputDir>
 
 Each scanned document in <input>, a folder, gets a searchable PDF (or DjVu
-with -l djvu) in <outputDir>, in the same sub-folder structure:
+with -f djvu) in <outputDir>, in the same sub-folder structure:
     <input>/a/report.pdf         ->   <outputDir>/a/report.pdf
     <input>/a/manual.djvu        ->   <outputDir>/a/manual.pdf
     <input>/a/letter/*.jpg       ->   <outputDir>/a/letter.pdf
     <input>/a/book.zip           ->   <outputDir>/a/book.pdf
 A document is a PDF, a DjVu, a folder of page images, or an archive of page
 images, PDFs or DjVu files. <input> can also be one PDF, DjVu or archive.
-With -l each document gets a folder with its LaTeX project instead:
+With -f tex each document gets a folder with its LaTeX project instead:
     <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
-With -l html or -l epub it gets a folder with an HTML page or an EPUB 3 book
-instead, the formulas as MathML and never pictures; any comma-separated mix of
-pdf, djvu, tex, html and epub writes all of them (e.g. -l djvu,epub or
--l tex,html,epub):
+With -f html or -f epub it gets a folder with an HTML page or an EPUB 3 book
+instead, the formulas as MathML and never pictures; any comma-separated mix
+of pdf, djvu, tex, html and epub writes all of them (e.g. -f djvu,epub or
+-f tex,html,epub):
     <input>/a/report.pdf         ->   <outputDir>/a/report/index.html
                                       <outputDir>/a/report/report.epub
 
 Options:
     -h, --help      Print this help page.
-    -l, --latex [what]
-                    What to write for each document, comma-separated: "pdf", a
-                    searchable PDF (the default without -l); "djvu", a
-                    searchable DjVu; "tex" (no value), a recreated LaTeX
-                    project; "html", a recreated page with the formulas as
-                    MathML, as arXiv's papers carry them; "epub", a recreated
-                    EPUB 3 book with the formulas MathML natively. Recreating
+    -f, --format <formats>
+                    What to write for each document, comma-separated: pdf (a
+                    searchable PDF, the default without -f), djvu (a
+                    searchable DjVu), tex (a recreated LaTeX project), html
+                    (a recreated page with the formulas as MathML, as
+                    arXiv's papers carry them) and epub (a recreated EPUB 3
+                    book with the formulas MathML natively). Recreating
                     (tex, html, epub) puts text, formulas, tables, headings
                     and references as source, figures cut out of the scan,
                     and needs -A with a vision model that can read a page
                     (docs/models.md) and a TeX.
     -t, --tikz      Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
-                    Includes -l, and needs tex among what -l names.
+                    Needs tex among what -f names; with no -f it asks for tex.
     -m, --max-resolution <maxRes>
                     The largest a scan is kept; larger ones are scaled down,
                     none is scaled up: a page's height in pixels (2960h or
                     2960) or width (2000w), a resolution (300dpi), or none
                     for no limit. The text is read at full resolution first.
-                    With -l tex/html/epub it is the figures that are limited.
+                    With -f tex/html/epub it is the figures that are limited.
                     Default: the documentMaxResolution setting, 300dpi as
                     shipped.
     -c, --crop      Crop: hide the paper around the print, so that the pages of
@@ -56,13 +56,13 @@ Options:
                     advertisement pages, which a vision model finds, and
                     changes nothing else: no text is added, no picture
                     touched. One without any is copied. Page images and DjVu
-                    files are left out. Needs -A; not with -l, -t, -m or -c.
+                    files are left out. Needs -A; not with -f, -t, -m or -c.
     -P, --prompt <text>
                     With -A: your own instructions, e.g. "keep the price list
                     at the end, only chapters as bookmarks". For which pages
                     are ads: they can keep any page, and lose only what they
                     name as unwanted. For which headings of a scan become
-                    bookmarks, and on which level. With -l tex/html/epub: for
+                    bookmarks, and on which level. With -f tex/html/epub: for
                     how the LaTeX is written. Not used for reading the text,
                     describing pictures or redrawing with -t.
     -R, --redo <parts>

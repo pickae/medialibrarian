@@ -88,11 +88,12 @@ without speakers.
 
 ## A TeX for `ocr-document`
 
-Only `ocr-document -l` needs one, and it climbs a fallback ladder of local
+Only `ocr-document` recreating a document (`-f tex`, `-f html` or `-f epub`)
+needs one, and it climbs a fallback ladder of local
 installations — preferring the fullest local TeX Live / MacTeX installation
 (highest `kpsewhich` package coverage, such as `texlive-full`) over minimal
 installs or Tectonic — also for the HTML page and the EPUB 3 book
-`-l html`/`-l epub` writes, whose formulas are MathML and need no TeX of their
+`-f html`/`-f epub` writes, whose formulas are MathML and need no TeX of their
 own: the TeX typesets every page once to check what the model wrote before
 anything is rendered.
 

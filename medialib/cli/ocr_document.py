@@ -1,5 +1,5 @@
 """ocr-document: a tree of scanned documents, or one, each made into a
-searchable PDF or DjVu, or, with -l, recreated as a LaTeX project, HTML page
+searchable PDF or DjVu, or, with -f, recreated as a LaTeX project, HTML page
 or EPUB 3 book. With -O ads, PDFs only lose their advertisement pages.
 
 A document is a PDF, a DjVu, a folder of page images, or an archive of them -
@@ -7,7 +7,7 @@ or of PDFs or DjVu files, each then a document of its own. Images are first
 bound into a PDF with no pixel changed (medialib/lib/imagepdf.py), and DjVu
 files decoded to one (medialib/lib/djvu.py), so that there is one kind of
 document from there on. A searchable PDF is medialib/lib/pdfocr.py's, with the
-engines, extras and picture storage its settings name; with -l djvu that
+engines, extras and picture storage its settings name; with -f djvu that
 finished PDF is then encoded to DjVu (medialib/lib/djvu.py). A LaTeX project,
 HTML page or EPUB book is medialib/lib/ailatex.py's, which a vision model reads
 for, so only under -A. For all of them, medialib/lib/scanprep.py first covers
@@ -64,20 +64,20 @@ USAGE_HEAD = """Usage:
     {program} [options] <input> <outputDir>
 
 Each scanned document in <input>, a folder, gets a searchable PDF (or DjVu
-with -l djvu) in <outputDir>, in the same sub-folder structure:
+with -f djvu) in <outputDir>, in the same sub-folder structure:
     <input>/a/report.pdf         ->   <outputDir>/a/report.pdf
     <input>/a/manual.djvu        ->   <outputDir>/a/manual.pdf
     <input>/a/letter/*.jpg       ->   <outputDir>/a/letter.pdf
     <input>/a/book.zip           ->   <outputDir>/a/book.pdf
 A document is a PDF, a DjVu, a folder of page images, or an archive of page
 images, PDFs or DjVu files. <input> can also be one PDF, DjVu or archive.
-With -l each document gets a folder with its LaTeX project instead:
+With -f tex each document gets a folder with its LaTeX project instead:
     <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
-With -l html or -l epub it gets a folder with an HTML page or an EPUB 3 book
-instead, the formulas as MathML and never pictures; any comma-separated mix of
-pdf, djvu, tex, html and epub writes all of them (e.g. -l djvu,epub or
--l tex,html,epub):
+With -f html or -f epub it gets a folder with an HTML page or an EPUB 3 book
+instead, the formulas as MathML and never pictures; any comma-separated mix
+of pdf, djvu, tex, html and epub writes all of them (e.g. -f djvu,epub or
+-f tex,html,epub):
     <input>/a/report.pdf         ->   <outputDir>/a/report/index.html
                                       <outputDir>/a/report/report.epub
 
@@ -92,24 +92,24 @@ ONLY_PHASES = (ADS,)
 
 OPT_SPEC = """
 h |  | Print this help page.
-l | [what] | What to write for each document, comma-separated: "pdf", a
-                    searchable PDF (the default without -l); "djvu", a
-                    searchable DjVu; "tex" (no value), a recreated LaTeX
-                    project; "html", a recreated page with the formulas as
-                    MathML, as arXiv's papers carry them; "epub", a recreated
-                    EPUB 3 book with the formulas MathML natively. Recreating
+f | <formats> | What to write for each document, comma-separated: pdf (a
+                    searchable PDF, the default without -f), djvu (a
+                    searchable DjVu), tex (a recreated LaTeX project), html
+                    (a recreated page with the formulas as MathML, as
+                    arXiv's papers carry them) and epub (a recreated EPUB 3
+                    book with the formulas MathML natively). Recreating
                     (tex, html, epub) puts text, formulas, tables, headings
                     and references as source, figures cut out of the scan,
                     and needs -A with a vision model that can read a page
                     (docs/models.md) and a TeX.
 t |  | Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
-                    Includes -l, and needs tex among what -l names.
+                    Needs tex among what -f names; with no -f it asks for tex.
 m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     none is scaled up: a page's height in pixels (2960h or
                     2960) or width (2000w), a resolution (300dpi), or none
                     for no limit. The text is read at full resolution first.
-                    With -l tex/html/epub it is the figures that are limited.
+                    With -f tex/html/epub it is the figures that are limited.
                     Default: the documentMaxResolution setting, 300dpi as
                     shipped.
 c |  | Crop: hide the paper around the print, so that the pages of
@@ -122,12 +122,12 @@ O | <phases> | Only these phases: ads writes each PDF without its
                     advertisement pages, which a vision model finds, and
                     changes nothing else: no text is added, no picture
                     touched. One without any is copied. Page images and DjVu
-                    files are left out. Needs -A; not with -l, -t, -m or -c.
+                    files are left out. Needs -A; not with -f, -t, -m or -c.
 P | <text> | With -A: your own instructions, e.g. "keep the price list
                     at the end, only chapters as bookmarks". For which pages
                     are ads: they can keep any page, and lose only what they
                     name as unwanted. For which headings of a scan become
-                    bookmarks, and on which level. With -l tex/html/epub: for
+                    bookmarks, and on which level. With -f tex/html/epub: for
                     how the LaTeX is written. Not used for reading the text,
                     describing pictures or redrawing with -t.
 {redo}
@@ -140,16 +140,14 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
-# What -l may name: searchable scans (pdf, djvu) and recreated forms.
+# What -f may name: searchable scans (pdf, djvu) and recreated forms.
 _SCAN_FORMATS = ("pdf", "djvu")
 _RECREATE_FORMATS = ("tex", "html", "epub")
 _FORMATS = (*_SCAN_FORMATS, *_RECREATE_FORMATS)
-_FORMAT_REGEX = "^(" + "|".join(_FORMATS) + ")(,(" + "|".join(_FORMATS) \
-                + "))*$"
 
-OPT_VARS = "l:latex t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
+OPT_VARS = "f:formats t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
-OPT_LONG = ("h:help l:latex t:tikz c:crop m:max-resolution O:only P:prompt "
+OPT_LONG = ("h:help f:format t:tikz c:crop m:max-resolution O:only P:prompt "
             "R:redo")
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
@@ -182,12 +180,30 @@ def spec(program: str) -> clioptions.Spec:
         options=OPT_SPEC,
         long=OPT_LONG,
         vars=OPT_VARS,
-        flags="optionalArg:l:" + _FORMAT_REGEX,
         checks=OPT_CHECKS,
         column=OPT_COLUMN,
         credits=CREDITS,
         tail="\n",
     ))
+
+
+def _chosen_formats(wanted: str) -> list[str]:
+    """What -f names, settled: its comma-separated words each one of
+    ``_FORMATS``, without repeats, in the order given. Nothing named is an
+    empty list."""
+    wanted = wanted.strip()
+    if not wanted:
+        return []
+    formats: list[str] = []
+    for word in wanted.split(","):
+        word = word.strip()
+        if word not in _FORMATS:
+            raise clioptions.UsageError(
+                'The -f format must be one of: %s (got "%s").'
+                % (", ".join(_FORMATS), word))
+        if word not in formats:
+            formats.append(word)
+    return formats
 
 
 def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int:
@@ -201,10 +217,21 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
         return 1
     tikz = "t" in result.given
     only_ads = "O" in result.given
-    if tikz or "l" in result.given:
-        wanted = (result.values.get("latex") or "").strip()
-        formats = tuple(dict.fromkeys(one for one in wanted.split(",") if one)) \
-            or ("tex",)
+    if tikz or "f" in result.given:
+        try:
+            chosen = _chosen_formats(result.values.get("formats") or "")
+        except clioptions.UsageError as error:
+            clioptions.refuse_usage(declaration, error.message)
+            return 1
+        if not chosen:
+            if "f" in result.given:
+                clioptions.refuse_usage(
+                    declaration, "The -f format must name at least one form: "
+                    "%s." % ", ".join(_FORMATS))
+                return 1
+            # -t on its own asks for the project it draws into.
+            chosen = ["tex"]
+        formats = tuple(chosen)
     else:
         formats = ("pdf",)
     wants_scan = any(one in _SCAN_FORMATS for one in formats)
@@ -217,17 +244,17 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     if wants_recreate and not runcontext.get(runcontext.AI_VARIABLE):
         clioptions.refuse_usage(
             declaration, "Option -%s needs -A: a language model reads the pages"
-            % ("t" if tikz else "l"))
+            % ("t" if tikz else "f"))
         return 1
     if not wants_scan and "c" in result.given:
         clioptions.refuse_usage(
             declaration, "Option -c hides a scan's margins, and what -%s makes has "
-            "none.\nDrop one." % ("t" if tikz else "l"))
+            "none.\nDrop one." % ("t" if tikz else "f"))
         return 1
     if tikz and "tex" not in formats:
         clioptions.refuse_usage(
             declaration, "-t redraws the drawings into the LaTeX project,\n"
-            "which -l %s does not ask for. Name tex, or drop -t."
+            "which -f %s does not ask for. Name tex, or drop -t."
             % ", ".join(formats))
         return 1
     input_dir, output_dir = paths
@@ -262,7 +289,7 @@ def _ads_can_be_all(declaration: clioptions.Spec, result) -> bool:
                         word="phase")
     except clioptions.UsageError as error:
         why = error.message
-    clash = next((letter for letter in "ltmc" if letter in result.given), "")
+    clash = next((letter for letter in "ftmc" if letter in result.given), "")
     if not why and clash:
         why = "-O ads changes nothing but the pages, and -%s does.\nDrop one." % clash
     if not why and not runcontext.get(runcontext.AI_VARIABLE):
@@ -475,12 +502,12 @@ def _run(program: str, input_dir: str, output_dir: str,
         tex, why = latexbuild.engine(tikz)
         if tex is None:
             if os.environ.get(latexbuild.OVERRIDE_VARIABLE) or not tooldeps.require_tools(
-                    "recreating documents in LaTeX (-l)",
+                    "recreating documents in LaTeX (-f)",
                     ["|".join(latexbuild.ENGINES)]):
                 safety.refuse(
                     "no TeX here has all that -%s takes: %s\n"
                     "See docs/requirements.md for what to install."
-                    % ("t" if tikz else "l", why), kind="tool-missing")
+                    % ("t" if tikz else "f", why), kind="tool-missing")
             return 1
         llm = llmroster.require(program, llmroster.DOCUMENT_LATEX)
         if llm is None:

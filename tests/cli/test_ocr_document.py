@@ -386,7 +386,8 @@ class TestOnlyAds:
         assert aidocumentads.SWITCH_VARIABLE in capsys.readouterr().err
 
     @pytest.mark.parametrize("options, message", [
-        (["-l"], "-l does"), (["-t"], "-t does"), (["-m", "200dpi"], "-m does")])
+        (["-f", "tex"], "-f does"), (["-t"], "-t does"),
+        (["-m", "200dpi"], "-m does")])
     def test_what_changes_more_is_refused(self, tmp_path, capsys, options, message):
         _touch(tmp_path / "in", "ads.pdf")
         assert self._run(tmp_path, *options) == 1
@@ -489,7 +490,7 @@ class TestLatex:
 
     def test_it_is_made_from_the_straightened_pages(self, tmp_path, capsys):
         _touch(tmp_path / "in", "crooked.pdf")
-        assert ocr_document.main(["-Al", str(tmp_path / "in"),
+        assert ocr_document.main(["-A", "-f", "tex", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == [("straight.pdf", False)]
         assert self.turned == ({1: 90}, [1, 3])
@@ -498,13 +499,13 @@ class TestLatex:
     def test_a_project_that_is_there_is_left(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/main.tex")
-        assert ocr_document.main(["-Al", str(tmp_path / "in"),
+        assert ocr_document.main(["-A", "-f", "tex", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == []
 
     def test_html_and_epub_are_written_when_asked(self, tmp_path, capsys):
         _touch(tmp_path / "in", "a/report.pdf")
-        assert ocr_document.main(["-A", "-l", "html,epub",
+        assert ocr_document.main(["-A", "-f", "html,epub",
                                   str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.formats == ("html", "epub")
@@ -518,14 +519,14 @@ class TestLatex:
     def test_a_page_that_is_there_is_left(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/index.html")
-        assert ocr_document.main(["-Al", "html", str(tmp_path / "in"),
+        assert ocr_document.main(["-A", "-f", "html", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == []
 
     def test_every_form_asked_for_must_be_there(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/index.html")
-        assert ocr_document.main(["-Al", "html,epub", str(tmp_path / "in"),
+        assert ocr_document.main(["-A", "-f", "html,epub", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         # The epub was missing, so the document is made again - both forms.
         assert len(self.asked) == 1
@@ -533,27 +534,29 @@ class TestLatex:
 
     def test_tikz_needs_the_project_it_draws_into(self, tmp_path, capsys):
         _touch(tmp_path / "in", "report.pdf")
-        done = ocr_document.main(["-A", "-t", "-l", "html",
+        done = ocr_document.main(["-A", "-t", "-f", "html",
                                   str(tmp_path / "in"),
                                   str(tmp_path / "out")])
         assert done == 1
         assert "Name tex, or drop -t" in capsys.readouterr().err
         assert not (tmp_path / "out").exists()
 
-    def test_a_word_l_does_not_know_leaves_too_many_paths(self, tmp_path,
-                                                          capsys):
+    def test_a_word_f_does_not_know_is_named(self, tmp_path, capsys):
         _touch(tmp_path / "in", "report.pdf")
-        done = ocr_document.main(["-A", "-l", "book", str(tmp_path / "in"),
+        done = ocr_document.main(["-A", "-f", "book", str(tmp_path / "in"),
                                   str(tmp_path / "out")])
         assert done == 1
-        assert "Too many arguments" in capsys.readouterr().err
+        said = capsys.readouterr().err
+        assert "must be one of: pdf, djvu, tex, html, epub" in said
+        assert '(got "book")' in said
+        assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.fs
-@pytest.mark.parametrize("option", ["-l", "-t"])
-def test_latex_is_refused_without_a_model_s_leave(sandbox, option):
+@pytest.mark.parametrize("options", [["-f", "tex"], ["-t"]])
+def test_latex_is_refused_without_a_model_s_leave(sandbox, options):
     (sandbox.work / "in").mkdir()
-    done = sandbox.run("ocr-document", option, "in", "out",
+    done = sandbox.run("ocr-document", *options, "in", "out",
                        env={runcontext.AI_VARIABLE: ""})
     assert done.returncode == 1 and "needs -A" in done.stderr
     assert not (sandbox.work / "out").exists()
@@ -561,7 +564,7 @@ def test_latex_is_refused_without_a_model_s_leave(sandbox, option):
 
 @pytest.mark.fs
 @pytest.mark.parametrize("options,why", [
-    (("-A", "-l"), "Option -c hides"), (("-A", "-O", "ads"), "and -c does")])
+    (("-A", "-f", "tex"), "Option -c hides"), (("-A", "-O", "ads"), "and -c does")])
 def test_the_crop_is_refused_where_there_is_no_margin(sandbox, options, why):
     _touch(sandbox.work, "in/a.pdf")
     done = sandbox.run("ocr-document", "-c", *options, "in", "out")
@@ -649,7 +652,7 @@ class TestDjvu:
             return read(src, dest, **opts)
 
         monkeypatch.setattr(pdfocr, "add_text_layer", record_ocr)
-        assert self._run(tmp_path, "-l", "djvu") == 0
+        assert self._run(tmp_path, "-f", "djvu") == 0
         assert self._held(tmp_path) == {
             "report.djvu": "as-djvu(read x)",
             "digital.djvu": "as-djvu(x)",
@@ -665,7 +668,7 @@ class TestDjvu:
 
     def test_pdf_and_djvu_can_be_written_together(self, tmp_path, tools):
         _touch(tmp_path / "in", "report.pdf", "digital.pdf")
-        assert self._run(tmp_path, "-l", "pdf,djvu") == 0
+        assert self._run(tmp_path, "-f", "pdf,djvu") == 0
         assert self._held(tmp_path) == {
             "report.pdf": "read x",
             "report.djvu": "as-djvu(read x)",
@@ -692,7 +695,7 @@ class TestDjvu:
             latexbuild.Engine("lualatex", "newcm"), ""))
         monkeypatch.setattr(llmroster, "require", lambda *_a: Model())
         _touch(tmp_path / "in", "report.pdf")
-        assert self._run(tmp_path, "-A", "-l", "djvu,epub") == 0
+        assert self._run(tmp_path, "-A", "-f", "djvu,epub") == 0
         assert self._held(tmp_path) == {
             "report.djvu": "as-djvu(read x)",
             "report/report.epub": "x",
@@ -701,9 +704,9 @@ class TestDjvu:
     def test_djvu_target_skips_existing_unless_redone(self, tmp_path, tools):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report.djvu")
-        assert self._run(tmp_path, "-l", "djvu") == 0
+        assert self._run(tmp_path, "-f", "djvu") == 0
         assert self._held(tmp_path) == {"report.djvu": "x"}
-        assert self._run(tmp_path, "-l", "djvu", "-R", "output") == 0
+        assert self._run(tmp_path, "-f", "djvu", "-R", "output") == 0
         assert self._held(tmp_path) == {"report.djvu": "as-djvu(read x)"}
 
     def test_broken_djvu_fails_alone(self, tmp_path, tools, capsys):
@@ -722,7 +725,7 @@ class TestDjvu:
         assert self._run(tmp_path) == 0
         assert "ddjvu" not in asked[-1] and "pdf2djvu" not in asked[-1]
 
-        assert self._run(tmp_path, "-l", "djvu", "-R", "output") == 0
+        assert self._run(tmp_path, "-f", "djvu", "-R", "output") == 0
         assert "ddjvu" not in asked[-1] and "pdf2djvu" in asked[-1]
 
         _touch(tmp_path / "in", "manual.djvu")
@@ -735,12 +738,12 @@ class TestDjvu:
         read = pdfocr.add_text_layer
         monkeypatch.setattr(pdfocr, "add_text_layer", lambda src, dest, **o: (
             cropped.append(o["crop"] is not None), read(src, dest, **o))[1])
-        assert self._run(tmp_path, "-c", "-l", "djvu") == 0
+        assert self._run(tmp_path, "-c", "-f", "djvu") == 0
         assert cropped == [True]
 
     @pytest.mark.parametrize("options,why", [
-        (["-A", "-t", "-l", "djvu"], "Name tex, or drop -t"),
-        (["-A", "-O", "ads", "-l", "djvu"], "and -l does"),
+        (["-A", "-t", "-f", "djvu"], "Name tex, or drop -t"),
+        (["-A", "-O", "ads", "-f", "djvu"], "and -f does"),
     ])
     def test_invalid_format_combinations_are_refused(
             self, tmp_path, capsys, options, why):

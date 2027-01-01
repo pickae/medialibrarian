@@ -1,6 +1,6 @@
 # `ocr-document`
 
-Makes scanned documents searchable - or, with `-l`, recreates them as LaTeX
+Makes scanned documents searchable - or, with `-f`, recreates them as LaTeX
 projects, HTML pages or EPUB 3 books, with the drawings redrawn in TikZ if you
 like. With `-O ads` it only takes the advertisement pages out of PDFs.
 
@@ -9,7 +9,7 @@ like. With `-O ads` it only takes the advertisement pages out of PDFs.
 | At a glance | |
 | --- | --- |
 | **Takes** | a folder tree of PDFs, DjVu files (`.djvu`, `.djv`), folders of page images, and archives of page images, PDFs or DjVu files; or a single PDF, DjVu or archive |
-| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` (or `<name>.djvu` with `-l djvu`) with a text layer, and for recreated forms (`-l` with no value, `tex`, `html`, `epub`) a folder `<name>/` with a LaTeX project and its PDF, an `index.html` page, or a `<name>.epub` book |
+| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` (or `<name>.djvu` with `-f djvu`) with a text layer, and for recreated forms (`-f tex`, `-f html` or `-f epub`) a folder `<name>/` with a LaTeX project and its PDF, an `index.html` page, or a `<name>.epub` book |
 | **Input** | never modified |
 | **Reruns** | a document already in the output is skipped (`-R output` makes it again) |
 | **Network** | none without `-A`; with it, the language model's server, wherever the settings point: on this machine or a hosted API |
@@ -25,9 +25,10 @@ like. With `-O ads` it only takes the advertisement pages out of PDFs.
 | `a/box.zip` with one PDF or DjVu | `a/box.pdf` |
 | `a/box.zip` with several PDFs or DjVu files | `a/box/<name>.pdf` each |
 
-With `-l djvu` each `.pdf` on the right is `.djvu`, and with `-l` for recreated
-forms (`tex`, `html`, `epub`) it is a folder of that name; a comma-separated
-mix such as `-l pdf,djvu` or `-l djvu,epub` writes all of them. Images lying in
+With `-f djvu` each `.pdf` on the right is `.djvu`, and with a recreated form
+(`-f tex`, `-f html` or `-f epub`) it is a folder of that name; a
+comma-separated mix such as `-f pdf,djvu` or `-f djvu,epub` writes all of
+them. Images lying in
 `<input>` itself make one document with that folder's name. Pages are put in the
 order of their numbers, `page 2` before `page 10`. Where two documents would get
 the same name, the second is called `<name>-2`.
@@ -38,7 +39,7 @@ again where PDF can hold them as they are, such as JPEG. DjVu inputs are
 decoded with `ddjvu` (`djvulibre-bin`) into a PDF of their page images before
 the scan-preparation, OCR or recreation steps run.
 
-## Searchable PDFs and DjVu (`-l pdf`, `-l djvu`)
+## Searchable PDFs and DjVu (`-f pdf`, `-f djvu`)
 
 The text is laid over the pages unseen, each word where it is printed. The
 engines, the bookmarks, links and tags, and how the page images are stored are
@@ -51,7 +52,7 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
-With `-l djvu` each finished document is encoded as a bundled DjVu with
+With `-f djvu` each finished document is encoded as a bundled DjVu with
 `pdf2djvu` (without needing `-A` or a TeX):
 
 - The invisible text layer, bookmarks, links, page numbers, `-c` crop and `-m`
@@ -62,7 +63,7 @@ With `-l djvu` each finished document is encoded as a bundled DjVu with
   compression.
 - A PDF that already has its text is still converted to DjVu rather than copied
   as a PDF.
-- Combine with other forms as needed, e.g. `-l pdf,djvu` or `-A -l djvu,epub`.
+- Combine with other forms as needed, e.g. `-f pdf,djvu` or `-A -f djvu,epub`.
 
 ### Your own bookmarks (`-P`)
 
@@ -108,9 +109,9 @@ clean unless `paperScanPrep` says so.
 ## Two pages on one sheet
 
 A scan of an open book has two pages on each sheet. Before a document is read,
-for a searchable PDF as for `-l`, such sheets become two pages each, the left
-one first - or the right one, where the PDF says it is read from right to left.
-The run says how many: `35 sheet(s) split into 70 pages`.
+for a searchable PDF as for a recreated form, such sheets become two pages
+each, the left one first - or the right one, where the PDF says it is read
+from right to left. The run says how many: `35 sheet(s) split into 70 pages`.
 
 A sheet is wider than high and has a band without print near its middle. That
 is true of some landscape pages too, so it is split only where
@@ -185,8 +186,8 @@ back. It is no way to black out a name or a note.
 - **Left as they are:** pages that have their text already, a signed PDF, and
   pages with a note, link or form field outside the area.
 
-It needs ImageMagick. `-l` has no scan margins and refuses `-c`; `ingest-papers`
-does not crop.
+It needs ImageMagick. `-c` is refused where no scan form (`pdf`, `djvu`) is
+asked for, as a recreated form has no margins; `ingest-papers` does not crop.
 
 ## Limiting the resolution (`-m`)
 
@@ -205,8 +206,8 @@ the `documentMaxResolution` setting applies, shipped as `300dpi`. An A4 page is
 - Black and white stays black and white, and what was a JPEG is coded as a JPEG
   again, before `pdfOcrPictures` has its say. A picture with parts masked out
   is left as it is.
-- With `-l` it is the figures cut out of the scan that are limited; they are
-  cut at 300 dpi at most in any case.
+- With a recreated form it is the figures cut out of the scan that are
+  limited; they are cut at 300 dpi at most in any case.
 
 Documents already in the output are skipped with another `-m` too;
 `-R output` makes them again. Each takes the place of the old one once it is
@@ -273,25 +274,25 @@ one above.
 - A sheet with two pages stays whole, so it goes only if both are ads.
 - Page images and DjVu files are left out, with a line that says how many documents they are.
 - Needs `-A` and a vision model. With `documentAdsLlm=off` it does nothing.
-- Cannot be combined with `-l`, `-t`, `-m` or `-c`.
+- Cannot be combined with `-f`, `-t`, `-m` or `-c`.
 - Needs only `pdfinfo`, `pdftoppm` and `qpdf`, and what unpacks an archive.
 - A PDF already in the output is skipped, also one a run without `-O` made.
 
-## Recreated documents (`-l`)
+## Recreated documents (`-f`)
 
 Needs `-A` with a vision model, and a TeX. Each document becomes a folder, and
-what is in it is what `-l` names:
+what is in it is what `-f` names:
 
-| `-l` | Written |
+| `-f` | Written |
 | --- | --- |
-| `pdf` (the default without `-l`) | `<name>.pdf`, searchable PDF |
+| `pdf` (the default without `-f`) | `<name>.pdf`, searchable PDF |
 | `djvu` | `<name>.djvu`, searchable DjVu (no `-A` or TeX needed) |
-| no value, or `tex` | `<name>/` with the LaTeX project below, and its typeset PDF |
+| `tex` | `<name>/` with the LaTeX project below, and its typeset PDF |
 | `html` | `<name>/index.html`: the document as one HTML page, the formulas as MathML |
 | `epub` | `<name>/<name>.epub`: an EPUB 3 book, the formulas MathML natively |
 | any mix, comma-separated | all of them, beside each other |
 
-    ocr-document -A -l tex,html,epub scans/ out/
+    ocr-document -A -f tex,html,epub scans/ out/
 
 A rerun skips a document only where every form asked for is there.
 
@@ -359,7 +360,7 @@ minutes with `-t` and under 4 without.
 
 ### Which TeX
 
-`ocr-document -l` discovers local TeX installations across a fallback ladder
+`ocr-document` discovers local TeX installations across a fallback ladder
 (upstream TeX Live `/usr/local/texlive/<year>/bin/*` newest year first,
 MacTeX `/Library/TeX/texbin`, MiKTeX, TinyTeX, Homebrew, Cargo, `/usr/local/bin`,
 `/usr/bin`, plus `PATH`), preferring the fullest local installation (such as
@@ -382,7 +383,7 @@ install.
 
 ### Domain packages and modern LaTeX steering
 
-Before transcribing every page, `ocr-document -l` samples representative pages
+Before transcribing every page, `ocr-document` samples representative pages
 and combines programmatic detection (for clear signals such as chemical
 formulas, SI units, code listings, or pseudocode) with a lightweight AI
 planning pass to choose modern domain packages (such as `mhchem`, `siunitx`,
