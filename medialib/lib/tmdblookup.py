@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from medialib.lib import (
+    aieditions,
     aifilmyear,
     aitmdb,
     durationcheck,
@@ -338,7 +339,11 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                  suggestions: dict | None = None,
                  model_meter: tuple[modelmeter.Spans, modelmeter.Tally]
                  | None = None,
-                 meter_file: str = "") -> int:
+                 meter_file: str = "",
+                 editions_tally: modelmeter.Tally | None = None,
+                 editions_spans: modelmeter.Spans | None = None,
+                 editions_meter_file: str = "",
+                 fragments_file: str = "") -> int:
     """Name each confidently-matched movie folder, its films and their sidecars
     the way Plex reads them: the folder and every file carry the id tag, an
     edition carries its own, and a split film keeps its stacking token last.
@@ -411,12 +416,22 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
     walk knows the id of - the one it already carried and the one it was (or,
     on a dry run, would be) given alike - so that a caller can tell the same
     film kept in two folders. See :func:`duplicate_films`.
+
+    ``editions_tally`` and ``editions_spans``, when passed, collect the model
+    time of asking which edition a folder's stray words name - the closing
+    report of a run that asked.
     """
     skip_log = skip_log if skip_log is not None else safety.SkipLog()
     long_names = long_names if long_names is not None else LongNames()
     if not os.environ.get("tmdbApiKey", ""):
         log("WARNING: tmdbApiKey not set, skipping IMDb id tagging")
         return 0
+
+    # When a model could be asked what an edition of a film is - -A with a
+    # web-capable one on the roster - the naming rules settle none: every
+    # file whose words stray past the film's name is put to the model, and
+    # its sanitized answers are the only ones written into these names.
+    ai_asked = aieditions.models_available()
 
     filmfolders._repair_year_names(directory, recursive, skip_log, dry_run,
                                    log)
@@ -619,9 +634,26 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
             model_match=model_match)
         announce = None if asked else functools.partial(
             _say_already_tagged, log, base, tag)
+        # A run that could ask a model puts every file whose words still
+        # stray past the film's name (after blacklisted fragments and
+        # download details come off) to it, and writes its sanitized answers;
+        # kept backups and files whose edition is already written are never
+        # asked.
+        modelled: dict[str, str] = {}
+        if ai_asked:
+            candidates = plexnames.model_edition_candidates(
+                base, names, corrected, fragments_file)
+            if candidates:
+                modelled = aieditions.name_editions(
+                    folder.path, title, year, tag, candidates,
+                    meter_file=editions_meter_file, log=log,
+                    tally=editions_tally, spans=editions_spans)
         _rename_in_place(folder, names, base, tag, target, skip_log, dry_run,
                          log, planned, found.aliases,
-                         corrected, long_names, edition, announce)
+                         corrected, long_names, edition, announce,
+                         synthesise_editions=not ai_asked,
+                         modelled=modelled,
+                         fragments_file=fragments_file)
     return 0
 
 
@@ -1004,7 +1036,10 @@ def _rename_in_place(folder, names: list, base: str, tag: str, target: str,
                      corrected: dict | None = None,
                      long_names: LongNames | None = None,
                      edition: str = "",
-                     announce: Callable[[], None] | None = None) -> None:
+                     announce: Callable[[], None] | None = None,
+                     synthesise_editions: bool = True,
+                     modelled: dict | None = None,
+                     fragments_file: str = "") -> None:
     """One folder's films and sidecars, then the folder itself.
 
     ``announce`` is said once before the first rename and not at all where
@@ -1022,6 +1057,15 @@ def _rename_in_place(folder, names: list, base: str, tag: str, target: str,
     name none of their own. Empty where the films say it themselves, which is
     the ordinary case: there the folder simply sheds words it was only echoing.
 
+    With ``synthesise_editions`` off - a run that will ask a model what an
+    edition is - a film's leftover words settle no edition on its own; what is
+    written on a name still reads back, and the folder's own wording still
+    carries.
+
+    ``modelled`` are the editions a model named for this folder's files, by
+    file name, in a run that asked: they are written into the names instead of
+    any rule settling one.
+
     ``corrected`` are the respellings the caller has already worked out and
     reported on. Handing them over rather than letting them be worked out again
     is what keeps the renames and the reports one answer: the caller read this
@@ -1035,8 +1079,10 @@ def _rename_in_place(folder, names: list, base: str, tag: str, target: str,
     """
     cropped: list = []
     over_limit: list = []
-    plan = plexnames.folder_renames(base, tag, names, aliases, corrected,
-                                    cropped, over_limit, edition)
+    plan = plexnames.folder_renames(
+        base, tag, names, aliases, corrected, cropped, over_limit, edition,
+        synthesise_editions=synthesise_editions, modelled=modelled,
+        fragments_file=fragments_file)
     if not plexnames.fits_name(os.path.basename(target)):
         over_limit.append((folder.name, os.path.basename(target)))
     if over_limit:

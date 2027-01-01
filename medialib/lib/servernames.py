@@ -160,9 +160,24 @@ def to_jellyfin(folder: str, names: Sequence[str],
 
     def written(name: str, one: _Version) -> str:
         tag = plexnames.EDITION_RE.search(name) if both else None
-        return head + "".join(" - " + word for word in (
-            tag.group(0) if tag else one.edition, one.part) if word) \
-            + (plexnames.OLD_LABEL if one.kept else "")
+        words = "".join(" - " + word for word in (
+            tag.group(0) if tag else one.edition, one.part) if word)
+        kept = plexnames.OLD_LABEL if one.kept else ""
+        if words:
+            return head + words + kept
+        # Neither an edition nor a part reads off the name, and what the
+        # name said besides is no cut of the film either (" - 1080p"): it
+        # stays as it was written rather than dropping the file onto a
+        # sibling's name. The kept copy's own stem is what reads, as in
+        # _versions above, so its "- old" is not said twice.
+        stem = plexnames.kept_copy_stem(name) or plexnames.video_stem(name)
+        rest = " ".join(plexnames.ID_TAG_RE.sub(
+            " ", stem[len(base):]).split()) if stem.startswith(base) else ""
+        if not rest:
+            return head + kept
+        if rest[:1] in "-–—":
+            return head + " " + rest + kept
+        return head + " - " + rest + kept
 
     files, why = _taken_along(names, {
         name: written(name, one) for name, one in versions.items()})

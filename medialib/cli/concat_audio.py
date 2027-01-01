@@ -548,6 +548,7 @@ def name_output_files(input_dir: str, output_dir: str,
     if not input_paths:
         return [], []
 
+    fragments_file, _ok = cleannamesindividually.fragments_file_for()
     prefixes, names = [], []
     for path in input_paths:
         name = os.path.basename(path)
@@ -559,7 +560,8 @@ def name_output_files(input_dir: str, output_dir: str,
         # doubled space is collapsed by the trimming inside the cleaner. Only
         # where no letter follows: "Tracker" is a word, not a chapter.
         name = re.sub(r"(Track|Piste)(?![^\W\d_])", r"\1 ", name)
-        prefix, cleaned = cleannamesindividually.clean_names_individually(name)
+        prefix, cleaned = cleannamesindividually.clean_names_individually(
+            name, fragments_file)
         prefixes.append(prefix)
         names.append(cleaned)
 
@@ -579,7 +581,7 @@ def name_output_files(input_dir: str, output_dir: str,
         prefixes, cleaner_names = [], []
         for name in clean_names:
             prefix, cleaned = cleannamesindividually.clean_names_individually(
-                name)
+                name, fragments_file)
             prefixes.append(prefix)
             cleaner_names.append(cleaned)
     else:

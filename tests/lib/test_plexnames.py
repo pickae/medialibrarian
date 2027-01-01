@@ -74,6 +74,193 @@ class TestAnEditionName:
         assert plexnames.edition_name("a {weird} print") == "A (weird) print"
 
 
+class TestDownloadDetailsAreNeverEditions:
+    """What a download says about its own file - a resolution, a bit depth,
+    an HDR form, a codec, a source, an audio layout, an encoder or a release
+    group's marks - is no edition of the film, whatever the name it arrives
+    wearing."""
+
+    @pytest.mark.parametrize("leftover", [
+        # A real download's whole scene-release suffix.
+        "2160p 4K HDR10+ DV Hybrid WEB-DL Dual Audio [Hindi + English] "
+        "ESub ~ RemxDoc",
+        # A bracketed download-detail group on its own.
+        "(1080p BluRay x265 10bit Tigole)",
+        # A source or a mark on its own.
+        "DVD", "BluRay", "WEB-DL", "NTSC",
+    ])
+    def test_a_leftover_saying_the_file_is_no_edition(self, leftover):
+        assert plexnames.edition_name(leftover) == ""
+
+    def test_a_bracketed_download_group_beside_an_edition_keeps_the_edition(
+            self):
+        assert plexnames.edition_name(
+            "50th Anniv (1080p BluRay x265 10bit Tigole)") == "50th Anniv"
+        assert plexnames.edition_name(
+            "Director's Cut (1080p BluRay)") == "Director's Cut"
+
+    def test_blacklisted_fragments_come_off_before_settling(self, tmp_path):
+        fragments = tmp_path / "fragments.txt"
+        fragments.write_text("Tigole\nAMZN\n5.1\n", encoding="utf-8")
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG,
+            ["Film (2020) AMZN 5.1 Tigole.mkv",
+             "Film (2020) Extended AMZN Tigole.mkv"],
+            fragments_file=str(fragments))
+        assert plan == [
+            ("Film (2020) AMZN 5.1 Tigole.mkv",
+             "Film (2020) " + TAG + ".mkv"),
+            ("Film (2020) Extended AMZN Tigole.mkv",
+             "Film (2020) " + TAG + " {edition-Extended}.mkv"),
+        ]
+
+    def test_residue_carrying_a_parenthesised_year_keeps_the_id_tag_in_place(
+            self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) (1984) Marek Halvor.mkv"])
+        assert plan == [
+            ("Film (2020) (1984) Marek Halvor.mkv",
+             "Film (2020) " + TAG + " (1984) Marek Halvor.mkv"),
+        ]
+
+    def test_one_stray_mark_comes_off_and_the_film_s_words_stay(self):
+        assert plexnames.edition_name("2001 Restoration 1080p") \
+            == "2001 Restoration"
+        assert plexnames.read_stem(
+            "Falcons Forever (1988)",
+            "Falcons Forever (1988) 2001 Restoration 1080p")[0] \
+            == "2001 Restoration"
+
+    def test_a_ripper_s_tail_is_not_part_of_a_name(self):
+        assert plexnames.edition_name("Extended ~ RG") == "Extended"
+
+    def test_read_stem_leaves_those_out_too(self):
+        base = "Motor City (2026)"
+        stem = (base + " {tmdb-87513} 2160p 4K HDR10+ DV Hybrid WEB-DL Dual "
+                "Audio [Hindi + English] ESub ~ RemxDoc")
+        assert plexnames.read_stem(base, stem) == ("", "")
+
+    def test_a_written_tag_is_read_back_whatever_it_says(self):
+        # The rule is what gets WRITTEN into a tag, not what stands in one:
+        # a tag already on the disk reads back verbatim, and a rerun over a
+        # library keeps it.
+        stem = ("Mary Poppins (1964) {imdb-tt0058331} {edition-50th Anniv "
+                "(1080p BluRay x265 10bit Tigole)}")
+        assert plexnames.read_stem("Mary Poppins (1964)", stem)[0] \
+            == "50th Anniv (1080p BluRay x265 10bit Tigole)"
+
+    def test_what_the_film_itself_carries_still_is_an_edition(self):
+        base = "Your Film (2020)"
+        assert plexnames.read_stem(base, base + " Director's Cut")[0] \
+            == "Director's Cut"
+        assert plexnames.read_stem(base, base + " English")[0] == "English"
+
+
+class TestSynthesisingEditionsFromNames:
+    """With -A a model is there to be asked what an edition of a film is, and
+    the renaming rules do not settle one on their own; without it they go on
+    reading a file's leftover words as its edition where those words name no
+    download detail."""
+
+    def test_without_a_model_the_rules_still_name_what_they_can(self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) colorized.mkv"])
+        assert plan == [("Film (2020) colorized.mkv",
+                         "Film (2020) " + TAG + " {edition-Colorized}.mkv")]
+
+    def test_with_one_nothing_is_settled_and_the_words_stay(self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) colorized.mkv"],
+            synthesise_editions=False)
+        assert plan == [("Film (2020) colorized.mkv",
+                         "Film (2020) " + TAG + " colorized.mkv")]
+
+    def test_a_model_verdict_is_written_even_then(self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) colorized.mkv"],
+            synthesise_editions=False,
+            modelled={"Film (2020) colorized.mkv": "Colorized"})
+        assert plan == [("Film (2020) colorized.mkv",
+                         "Film (2020) " + TAG + " {edition-Colorized}.mkv")]
+
+    def test_a_written_label_reads_back_even_when_nothing_is_synthesised(
+            self):
+        assert plexnames.read_stem(
+            "Film (2020)",
+            "Film (2020) [imdbid-tt0000001] - Colorized",
+            synthesise=False) == ("Colorized", "")
+
+
+class TestStrayWords:
+    """What a stem says beyond the folder's base, its id tags, any written
+    edition marker and the stacking token: the words a rename has to settle
+    on as an edition, take off as download detail, or leave where they
+    stand."""
+
+    def test_the_words_beyond_the_folder_s_base(self):
+        assert plexnames.stray_words(
+            "Film (2020)", "Film (2020) colorized") == "colorized"
+
+    def test_tags_and_part_tokens_come_out_and_the_words_stay(self):
+        assert plexnames.stray_words(
+            "Film (2020)", "Film (2020) {imdb-tt1} Weird Part1") == "Weird"
+
+    def test_a_written_marker_leaves_nothing_to_judge(self):
+        assert plexnames.stray_words(
+            "Film (2020)", "Film (2020) {edition-Director's Cut}") == ""
+
+    def test_a_stem_that_is_only_the_base_has_none(self):
+        assert plexnames.stray_words("Film (2020)", "Film (2020)") == ""
+
+    def test_a_stem_of_another_folder_has_none(self):
+        assert plexnames.stray_words("Other Film (1999)",
+                                     "Some Film (1999) x") == ""
+
+
+class TestWhatNoAnswerSettlesOnStaysWithTheFilm:
+    """Without a settlement - no surefire word for the rules, no verdict
+    from a model - the download's marks come off, the film's own leftover
+    words stay on the name under the id tag for whoever shelves it, and a
+    whole release's worth of marks is junk that comes off clean."""
+
+    def test_a_scene_dump_comes_off_clean(self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG,
+            ["Film (2020) 2160p 4K HDR10+ DV WEB-DL Dual Audio ESub ~ RG.mkv"])
+        assert plan == [("Film (2020) 2160p 4K HDR10+ DV WEB-DL Dual Audio "
+                         "ESub ~ RG.mkv", "Film (2020) " + TAG + ".mkv")]
+
+    def test_one_stray_mark_leaves_the_words_under_the_tag(self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) Weird 1080p.mkv"])
+        assert plan == [("Film (2020) Weird 1080p.mkv",
+                         "Film (2020) " + TAG + " Weird.mkv")]
+
+    def test_words_no_rule_places_stay_under_the_tag(self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) 1984 Marek Halvor.mkv"])
+        assert plan == [("Film (2020) 1984 Marek Halvor.mkv",
+                         "Film (2020) " + TAG + " 1984 Marek Halvor.mkv")]
+
+    def test_and_a_second_run_over_them_changes_nothing(self):
+        base = "Film (2020)"
+        plan = plexnames.folder_renames(
+            base, TAG, ["Film (2020) 1984 Marek Halvor.mkv"])
+        assert plexnames.folder_renames(base, TAG, [plan[0][1]]) == []
+
+    def test_a_folder_release_carries_only_where_it_settles(self):
+        carried = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020).mkv"],
+            edition="Extended Edition")
+        assert carried == [("Film (2020).mkv",
+                            "Film (2020) " + TAG
+                            + " {edition-Extended Edition}.mkv")]
+        gated = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) 1080p.mkv"], edition="1080p")
+        assert gated == [("Film (2020) 1080p.mkv",
+                          "Film (2020) " + TAG + ".mkv")]
+
+
 class TestTheSeparatorThatOnlyIntroducedAnEdition:
     """What a file puts between the film and the version it is of belongs to
     neither, and read_stem hands it over with the version."""
@@ -829,10 +1016,13 @@ class TestASourceIsNotAPart:
     def test_and_a_number_makes_a_part_of_any_of_them(self, edition):
         assert plexnames.names_a_part(edition)
 
-    def test_so_the_two_sources_of_one_film_become_two_editions(self):
+    def test_so_a_source_is_a_file_detail_and_never_an_edition(self):
+        """Which disc a file came off is something the download says about
+        itself, not a cut of the film: the two sources of one film stop being
+        two editions and answer no edition at all."""
         base = "Falcons Forever (1988)"
         assert [plexnames.read_stem(base, base + " " + source)[0]
-                for source in ("DVD", "BluRay")] == ["DVD", "BluRay"]
+                for source in ("DVD", "BluRay")] == ["", ""]
 
 
 class TestTheYearAFileWroteWithoutBrackets:
