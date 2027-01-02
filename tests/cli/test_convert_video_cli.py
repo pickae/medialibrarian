@@ -498,10 +498,10 @@ class TestWhereTheQualityLevelComesFrom:
     @pytest.mark.parametrize("options,summary", [
         (["-p", "av1BluRay"],
          "Video quality: the av1BluRay profile default above, biased per file "
-         "by the tier it is ENCODED at."),
+         "by the size it is ENCODED at."),
         (["-v", "-p", "av1BluRay"],
-         "the bias ladder is 4320p +3, 2160p +2, "
-         "1440p +1, 1080p 0, 720p -1, SD -2, unknown 0"),
+         "the bias curve is 4320p +2, 2160p +2, "
+         "1440p +1, 1080p 0, 720p -2, SD -3..-6, unknown 0"),
         (["-p", "av1BluRay", "-Q", 22],
          "Video quality: -crf 22 for every file (-Q), so no resolution bias is "
          "applied."),
@@ -510,8 +510,8 @@ class TestWhereTheQualityLevelComesFrom:
          "bitrate, not a quality level."),
         # A tier above the -m ceiling is one no file is encoded at.
         (["-v", "-p", "av1BluRay", "-m", "1080p"],
-         "the bias ladder is 1080p 0, 720p -1, SD -2, unknown 0"),
-    ], ids=["the policy", "the ladder under -v", "-Q turns it off",
+         "the bias curve is 1080p 0, 720p -2, SD -3..-6, unknown 0"),
+    ], ids=["the policy", "the curve under -v", "-Q turns it off",
             "a bitrate-capped profile", "under a ceiling"])
     def test_the_summary_states_it(self, video_cli, options, summary):
         _, log = video_cli.start(*options)

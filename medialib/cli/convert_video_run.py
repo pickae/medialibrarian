@@ -580,7 +580,8 @@ class Run:
             resume.divide(plan)
         else:
             self._settle_chunks(plan, count)
-        self._settle_quality_note(plan, enc_width, enc_height)
+        self._settle_quality_note(plan, enc_width, enc_height,
+                                  "" if settings.upscale_size else sar)
 
     def _settle_file_decode(self, plan: Plan) -> None:
         """Which decoder reads this file's pictures.
@@ -658,11 +659,12 @@ class Run:
             if settings.first_frame is not None:
                 settings.first_frame += videosource.start_shift(video)
 
-    def _settle_quality_note(self, plan: Plan, enc_width, enc_height) -> None:
+    def _settle_quality_note(self, plan: Plan, enc_width, enc_height,
+                             sar: str = "") -> None:
         """The quality level this file actually encodes at, spoken under -v when
         the resolution bias moved it off the profile's.
 
-        The run's summary names the policy and the table; the encode then
+        The run's summary names the policy and the curve; the encode then
         applies it per file on the size that file is ENCODED at, and applies it
         in silence - the level the argument string ends up with is a local of
         that application, nowhere else to be read. Said here, where the size is
@@ -676,16 +678,16 @@ class Run:
         if not rules.video_quality_flag(base):
             return
         settled = rules.apply_video_quality(base, enc_width, enc_height,
-                                            softer=settings.softer)
+                                            softer=settings.softer, sar=sar)
         before = rules._LEVEL.search(base)
         after = rules._LEVEL.search(settled)
         if not before or not after or before.group(2) == after.group(2):
             return
-        bias = rules.quality_bias_for(enc_width, enc_height)
-        line = ("%s: quality %s -> %s, biased %+d for the %s tier it is "
+        bias = rules.quality_bias_for(enc_width, enc_height, sar)
+        line = ("%s: quality %s -> %s, biased %+d for the %sx%s frame it is "
                 "encoded at"
                 % (relative, before.group(2), after.group(2), bias,
-                   resolutions.tier_of(enc_width, enc_height)))
+                   enc_width, enc_height))
         if settings.softer:
             line += " and %+d for the noise left in" % settings.softer
         if int(after.group(2)) != int(before.group(2)) + bias + settings.softer:

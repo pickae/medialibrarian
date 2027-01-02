@@ -19,6 +19,7 @@ black bands around the picture are measured per source, and the resolution ceili
 fast-decode level and Dolby Vision mode all come from the run or the file.
 """
 
+import math
 import os
 import re
 import textwrap
@@ -316,21 +317,16 @@ DEFAULT_BITRATE_SAVING = "50"
 # machine's own count.
 REFERENCE_CORES = 32
 
-# The same constant-quality level does not buy the same visible quality across the
-# ladder: at 2160p a frame's detail is spread over four times the pixels of 1080p,
-# so a couple of levels are invisible there and pay for themselves in size, while at
-# SD every pixel is on show. A signed number to ADD, so positive is softer and
-# smaller. "unknown" is deliberately 0 - a file whose size could not be read gets
-# the level its profile asked for rather than a guess in either direction.
-QUALITY_BIAS_TABLE = """
-4320p    3
-2160p    2
-1440p    1
-1080p    0
-720p    -1
-SD      -2
-unknown  0
-"""
+# Constant-quality levels are per coded pixel, so smaller frames magnified to
+# fill the same screen need a lower CRF/CQ while larger frames tolerate a higher
+# one. Anchored at 1080p (1920 wide = 0), moving 3.5 levels per doubling of
+# effective width, and clamped to [-6, +2] so SD gets real protection down to
+# small web video while 4K/8K never climb into blocking. A signed number to ADD,
+# so positive is softer and smaller; unreadable sizes get 0 rather than a guess.
+QUALITY_BIAS_REFERENCE_WIDTH = 1920
+QUALITY_BIAS_PER_DOUBLING = 3.5
+QUALITY_BIAS_MIN = -6
+QUALITY_BIAS_MAX = 2
 
 # How many chunks one file of each tier is cut into on a REFERENCE_CORES machine.
 # Driven by resolution rather than length: the smaller the frames, the less work a
@@ -595,43 +591,43 @@ def video_quality_max(args: str) -> int:
     return 63 if "libsvtav1" in args else 51
 
 
-def quality_bias_for(width, height) -> int:
+def quality_bias_for(width, height, sar="") -> int:
     """``qualityBiasFor``: how far to move a profile's level for a frame this size.
 
-    A tier with no row biases by nothing, so a ladder that grows a rung cannot
-    quietly start moving quality levels it has no tuning for.
+    A continuous log2 curve over the frame's 16:9-equivalent display width,
+    anchored at 1080p (1920px = 0) and clamped to [QUALITY_BIAS_MIN,
+    QUALITY_BIAS_MAX]. Unreadable sizes return 0 rather than guessing.
     """
-    tier = resolutions.tier_of(width, height)
-    for row in QUALITY_BIAS_TABLE.split("\n"):
-        fields = row.split()
-        if len(fields) == 2 and fields[0] == tier:
-            return int(fields[1])
-    return 0
+    effective = resolutions.effective_width(width, height, sar)
+    if effective <= 0:
+        return 0
+    raw = QUALITY_BIAS_PER_DOUBLING * math.log2(
+        effective / QUALITY_BIAS_REFERENCE_WIDTH)
+    return max(QUALITY_BIAS_MIN, min(QUALITY_BIAS_MAX, round(raw)))
 
 
 def quality_bias_spellings(max_resolution: str = "") -> str:
-    """The table as "2160p +2, 1080p 0, ..." for the startup summary, generated
-    from it so the run cannot describe a bias it will not apply - and without
-    the tiers above a -m <max_resolution> ceiling, which no file of the run is
-    encoded at."""
+    """Reference points of the curve as "4320p +2, 2160p +2, ..., 1080p 0, ..."
+    for the startup summary, generated from ``quality_bias_for`` so the run
+    cannot describe a bias it will not apply - and without the tiers above a
+    -m <max_resolution> ceiling, which no file of the run is encoded at."""
     cap = resolutions.ceiling(max_resolution) if max_resolution else None
     parts = []
-    for row in QUALITY_BIAS_TABLE.split("\n"):
-        fields = row.split()
-        if len(fields) != 2:
+    for tier in reversed(resolutions.TABLE):
+        if cap and (tier.width > cap[0] or tier.height > cap[1]):
             continue
-        box = resolutions.ceiling(fields[0])
-        if cap and box and (box[0] > cap[0] or box[1] > cap[1]):
-            continue
-        bias = int(fields[1])
-        # +2 / -1 say "moved" where a bare 2 would read as the level itself; 0 is
+        bias = quality_bias_for(tier.width, tier.height)
+        # +2 / -2 say "moved" where a bare 2 would read as the level itself; 0 is
         # written plainly, because "+0" only looks like a decision that was made.
-        parts.append("%s %s" % (fields[0], bias if bias == 0 else "%+d" % bias))
+        parts.append("%s %s" % (tier.name, bias if bias == 0 else "%+d" % bias))
+    sd_top = quality_bias_for(1024, 576)
+    parts.append("%s %+d..%+d" % (resolutions.SUB_TIER, sd_top, QUALITY_BIAS_MIN))
+    parts.append("%s 0" % resolutions.UNKNOWN_TIER)
     return ", ".join(parts)
 
 
 def apply_video_quality(args: str, width="", height="", given: bool = False,
-                        quality: str = "", softer: int = 0) -> str:
+                        quality: str = "", softer: int = 0, sar="") -> str:
     """``applyVideoQuality``: that argument string with its level settled.
 
     The -Q value when one was given, or the profile's own level moved by the
@@ -651,7 +647,8 @@ def apply_video_quality(args: str, width="", height="", given: bool = False,
         # them rather than inventing a level for it.
         if not found:
             return args
-        level = str(min(max(int(found.group(2)) + quality_bias_for(width, height)
+        level = str(min(max(int(found.group(2))
+                            + quality_bias_for(width, height, sar)
                             + softer, 0), video_quality_max(args)))
     return re.sub(r"%s [0-9]+" % re.escape(flag), "%s %s" % (flag, level), args,
                   count=1)
@@ -1082,18 +1079,19 @@ def build_video_args(base: str, path: str, settings) -> str:
     # filter actually produces rather than the one that arrived. The bias is taken
     # from the CROPPED frame for the same reason: black bands cost an encoder
     # nothing, so they must not decide how hard the picture beside them is coded.
-    width, height, _order, _sar = videosource.video_dimensions(path)
+    width, height, _order, sar = videosource.video_dimensions(path)
     crop_width, crop_height = cropped_size(width, height, settings.crop)
     enc_width, enc_height = resolutions.capped(crop_width, crop_height,
                                                settings.max_resolution)
-    # An upscaled file is encoded at the size it was enlarged to, and it is that
-    # frame the bias has to describe.
+    # An upscaled file is encoded at the size it was enlarged to, with square
+    # pixels, and it is that frame the bias has to describe.
     if settings.upscale_size:
         enc_width, enc_height = settings.upscale_size.split("x")
+        sar = ""
 
     base = apply_video_quality(base, enc_width, enc_height,
                                settings.quality_given, settings.quality,
-                               settings.softer)
+                               settings.softer, sar=sar)
     base = apply_nvenc_tune(base, settings.nvenc_tune)
     encoder = encoder_of(base)
     if encoder == "libsvtav1" and settings.svt_av1_hdr:

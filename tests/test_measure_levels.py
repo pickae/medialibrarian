@@ -97,7 +97,7 @@ class TestWhatIsCompared:
         assert reference.size == (1920, 800) and reference.today == 24
         assert {one.name: (one.size, one.today) for one in others} == {
             "2160p": ((3840, 1600), 26), "1440p": ((2560, 1066), 25),
-            "720p": ((1280, 534), 23), "SD": ((854, 356), 22)}
+            "720p": ((1280, 534), 22), "SD": ((854, 356), 20)}
         whole = others[0]
         assert whole.before == whole.after == "" and "-vf" not in whole.args
         # The source takes the same way down and up again.

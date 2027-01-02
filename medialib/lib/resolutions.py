@@ -25,6 +25,7 @@ __all__ = [
     "ceiling",
     "capped",
     "enlarged",
+    "effective_width",
     "MIN_ENLARGEMENT",
     "tier_sql",
     "width_sql",
@@ -195,6 +196,23 @@ def _aspect(sar: object) -> float:
     if not (num.isdigit() and den.isdigit()) or not int(num) or not int(den):
         return 1.0
     return int(num) / int(den)
+
+
+def effective_width(width: object, height: object, sar: object = "") -> int:
+    """The 16:9-equivalent display width of a frame, or 0 when unreadable.
+
+    The larger of the displayed width (accounting for non-square pixel SAR) and
+    the width a 16:9 picture of its height would have: cropped scope films keep
+    their real width (3836x1600 -> 3836), narrow or 4:3 frames are lifted by
+    height (1440x1080 -> 1920), and anamorphic frames count at their shown width
+    (720x576 at 64:45 -> 1024).
+    """
+    w, h = _dimension(width), _dimension(height)
+    if not w and not h:
+        return 0
+    shown = round(w * _aspect(sar)) if w else 0
+    from_height = round(h * 16 / 9) if h else 0
+    return max(shown, from_height)
 
 
 def enlarged(width: object, height: object, tier_name: str,
