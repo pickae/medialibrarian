@@ -760,9 +760,19 @@ class TestIdentifiedDate:
         assert ingest_papers._identified_date(
             "2026-12", "Voss\nDecember 30, 2026\nAbstract") == "2026-12-30"
 
+    def test_a_matching_later_printed_day_upgrades_past_an_earlier_header_date(self):
+        text = ("Received: October 31, 2025; Accepted: November 20, 2025; "
+                "Published: December 30, 2026")
+        assert ingest_papers._identified_date("2026-12", text) == "2026-12-30"
+
     def test_an_empty_answer_takes_a_printed_day(self):
         assert (ingest_papers._identified_date(
             "", "dated June 1, 2016") == "2016-06-01")
+
+    def test_an_empty_answer_ignores_dates_in_body_prose(self):
+        text = ("The Slow Turning of the Tides\nIlse Voss\nAbstract\n"
+                "On March 11, 2020, measurements began.")
+        assert ingest_papers._identified_date("", text) == ""
 
     def test_a_fuller_reading_stands_against_a_printed_one(self):
         assert (ingest_papers._identified_date(

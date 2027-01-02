@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -1404,14 +1405,26 @@ def _one_paper(one: Item, other: Item) -> bool:
                      or one.item_type == other.item_type))
 
 
+_BEFORE_BODY = re.compile(
+    r"\b(?:abstract|introduction|r[ée]sum[ée]|zusammenfassung)\b",
+    re.IGNORECASE)
+_HEADING_CHARS = 600
+
+
 def _identified_date(guess_date: str, text: str) -> str:
     """``guess_date``, upgraded to a fuller date the paper itself prints:
     ``fuller_date`` keeps the guess wherever a printed one contradicts it or
-    adds nothing to it."""
-    printed = papers.printed_date(text)
-    if not printed:
-        return guess_date
-    return aipaper.fuller_date(guess_date, printed) or guess_date
+    adds nothing to it. When ``guess_date`` is missing, only the opening
+    heading before the abstract is scanned so body prose cannot supply a
+    false publication date."""
+    if not guess_date:
+        head = _BEFORE_BODY.split(text or "", maxsplit=1)[0][:_HEADING_CHARS]
+        return papers.printed_date(head)
+    for printed in papers.printed_dates(text):
+        fuller = aipaper.fuller_date(guess_date, printed)
+        if fuller:
+            return fuller
+    return guess_date
 
 
 def pdfs_under(root: str) -> list[str]:
