@@ -92,9 +92,13 @@ paper the page cites, or one on the same subject, is a wrong answer.
 3. Give the DOI or arXiv id only as you read it on a page you opened. Never \
 make one up; leave it "" when you did not find one.
 4. A wrong answer is worse than none: when unsure, use "confidence": "unsure".
+5. "date" carries the most precision you can find: the day, YYYY-MM-DD, when \
+the text above, the file's metadata, or the record or page you identify names \
+one; a month alone only where no day exists anywhere. Never coarsen a date \
+you have seen; never invent a part that is not published.
 
 Answer with JSON only, in this exact shape:
-{"title": "...", "authors": ["Given Family", "..."], "date": "2019-05", \
+{"title": "...", "authors": ["Given Family", "..."], "date": "2019-05-14", \
 "doi": "", "arxiv": "", "type": "journalArticle", "venue": "...", \
 "volume": "", "pages": "", "publisher": "", \
 "url": "https://the page it was found on", "confidence": "high"}

@@ -32,8 +32,8 @@ from medialib.lib import mobilenames, settings
 __all__ = ["LENGTH_VARIABLE", "NAME_VARIABLE", "Creator", "Kind", "Edition", "Paper", "better",
            "file_name", "folded", "guessed", "iso_date", "likeness",
            "normal_arxiv", "normal_doi", "normal_pmid", "on_page",
-           "pattern_problem", "same_authors", "same_title", "too_late",
-           "year_of"]
+           "pattern_problem", "printed_date", "printed_dates", "same_authors",
+           "same_title", "too_late", "year_of"]
 
 NAME_VARIABLE = "paperFileName"
 LENGTH_VARIABLE = "paperTitleLength"
@@ -213,6 +213,37 @@ def year_of(date: str) -> str:
     """The year of a date, ISO or not, or ""."""
     match = re.search(r"(?<!\d)(1[5-9]\d\d|2[01]\d\d)(?!\d)", date or "")
     return match.group(1) if match else ""
+
+
+# Datelines as printing sets them, in every language the months table knows:
+# "December 30, 2026", "Dec. 30, 2026", "July 5th, 2016", "25 August 2026",
+# "30. Dezember 2026", or ISO numerals.
+_MONTH_WORDS = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_PRINTED_DATE = re.compile(
+    r"\b(?:" + _MONTH_WORDS + r")\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th|\.)?\s+(?:" + _MONTH_WORDS + r")\.?,?\s+\d{4}\b"
+    r"|\b\d{4}-\d{1,2}-\d{1,2}\b", re.IGNORECASE)
+
+
+def printed_dates(text: str) -> list[str]:
+    """Every full day ``text`` prints - prose datelines or ISO ones - as ISO
+    in order of appearance. Impossible days (February 30) are skipped."""
+    found: list[str] = []
+    for match in _PRINTED_DATE.finditer(text or ""):
+        iso = iso_date(match.group(0).strip(" ,"))
+        if len(iso) == 10:
+            found.append(iso)
+    return found
+
+
+def printed_date(text: str) -> str:
+    """The first full day ``text`` prints - a prose dateline or an ISO one -
+    as ISO, or "" where it prints no day. A month alone does not count: this
+    holds a paper to the day its own pages give. Where several days print,
+    the first wins, which on opening pages is the paper's own; an impossible
+    day (February 30) is passed over for the next."""
+    dates = printed_dates(text)
+    return dates[0] if dates else ""
 
 
 # --- the name of the file -------------------------------------------------------

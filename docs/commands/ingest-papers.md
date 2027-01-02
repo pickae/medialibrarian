@@ -117,6 +117,10 @@ PDFs already in the library.
 
 A date that could be read two ways (`03/04/2016`) is left as it is.
 
+A record built from a model's reading of an unidentified paper keeps the
+fullest date the paper itself states: a day printed on its opening pages is
+kept even where the model answered a month only.
+
 ## Discovering related papers (`-d`)
 
 With `-d <n>`, before ingesting `<inputDir>` the run looks up the citation graph
