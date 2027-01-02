@@ -1,4 +1,4 @@
-"""ocr-document: a tree of scanned documents, or one, each made into a
+"""ocr-documents: a tree of scanned documents, or one, each made into a
 searchable PDF or DjVu, or, with -f, recreated as a LaTeX project, HTML page
 or EPUB 3 book. With -O ads, PDFs only lose their advertisement pages.
 
@@ -216,7 +216,7 @@ def _chosen_formats(wanted: str) -> list[str]:
     return formats
 
 
-def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int:
+def main(argv: list, program: str = "ocr-documents", script_dir: str = "") -> int:
     declaration = spec(program)
     result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
@@ -584,7 +584,7 @@ class _Run:
         with self.row.item(document.target) as number:
             runlog.say("[%d/%d] Reading: %s\n"
                        % (number, self.total, document.target))
-            scratch, status = ramscratch.ram_scratch_dir("ocrDocument")
+            scratch, status = ramscratch.ram_scratch_dir("ocrDocuments")
             if status != 0 or not scratch:
                 self._fail(document, "no scratch directory could be made")
                 return

@@ -230,7 +230,7 @@ rules, each with its own folder under `logs/`:
 | --- | --- |
 | `convert-audio`, `convert-comics`, `convert-video` | `chapters`, `output` |
 | `ingest-movies`, `ingest-series` | `chapters`, `names`, `subtitles` |
-| `concat-audio`, `convert-and-concat`, `convert-images`, `ingest-books`, `ocr-document`, `read-library` | `output` |
+| `concat-audio`, `convert-and-concat`, `convert-images`, `ingest-books`, `ocr-documents`, `read-library` | `output` |
 | `transcribe-audio` | `transcripts` |
 | `find-covers` | `covers` |
 

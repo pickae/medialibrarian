@@ -1,5 +1,5 @@
 """Dropping the advertisement pages of a document, for
-:mod:`medialib.cli.ocr_document`.
+:mod:`medialib.cli.ocr_documents`.
 
 The pages are judged by :mod:`medialib.lib.aiads`; here is what is particular to
 a document, which is a PDF. One that has a single page is not checked, nor is

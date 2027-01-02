@@ -34,7 +34,7 @@ ODD = 'Name\n\n100% of "them" {title} %s \'é\' — 東京'
 TAKES = ("generate_chapters", "convert_audio", "convert_video", "ytdlp",
          "ingest_movies", "ingest_series", "convert_comics", "concat_audio",
          "convert_and_concat", "transcribe_audio", "find_covers",
-         "read_library", "ocr_document", "ingest_books", "ingest_papers")
+         "read_library", "ocr_documents", "ingest_books", "ingest_papers")
 
 
 def _spec(module):
@@ -216,7 +216,7 @@ class TestWhatIsWritten:
         lines = clioptions.render_options(_spec(module)).split("-P, --prompt")
         help_text = " ".join(lines[1].split("\n  -")[0].split())
         assert {"transcribe_audio": "speakers", "find_covers": "cover",
-                "read_library": "cover", "ocr_document": "which pages are ads",
+                "read_library": "cover", "ocr_documents": "which pages are ads",
                 "ingest_books": "which pictures are ads",
                 "ingest_papers": "collections"}.get(module, "hapter") in help_text
         assert "every request" not in help_text

@@ -49,7 +49,7 @@ Several commands ask a language model for something:
   - which paper a PDF is, where no catalogue knew it;
   - the text of scanned PDFs, for a searchable text layer, with their headings
     and a description of their figures (`-O ocr`).
-- **`ocr-document`**: the text of scanned PDFs, as for `ingest-papers`; with
+- **`ocr-documents`**: the text of scanned PDFs, as for `ingest-papers`; with
   `-f tex` their pages transcribed into LaTeX, with `-t` their drawings into
   TikZ; the same transcription serves `-f html` and `-f epub`, the HTML page
   and the EPUB 3 book whose formulas are MathML.
@@ -76,13 +76,13 @@ need a model and refuse to start without one:
 
 - **Chapters** for `convert-audio`, `convert-video`, `ytdlp -i` and a full
   `ingest-movies`.
-- **LaTeX and TikZ** for `ocr-document` (`-f tex`, `-f html`, `-f epub`,
+- **LaTeX and TikZ** for `ocr-documents` (`-f tex`, `-f html`, `-f epub`,
   `-t`).
 - **`convert-video`'s per-file profile** (`-p auto`, the default under `-A`
   unless `-p` names a profile).
 
 `ingest-movies -O extras-chapters`, `convert-video -p auto` and
-`ocr-document -f` with a recreated form are refused without `-A`.
+`ocr-documents -f` with a recreated form are refused without `-A`.
 
 A command that starts another one hands `-A` down to it. Under `-A`, each
 `…Llm` [setting](settings.md) still turns one task off.
@@ -287,12 +287,12 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `contents-search` | web | reasoning | balanced | the titles of an audiobook's numbered chapters |
 | `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |
-| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
+| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-documents -A`) | vision | local, cheap | light | - |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light | which headings of a scanned PDF become bookmarks, and on which level |
-| `document-latex` (a scanned page as LaTeX, `ocr-document -f tex`) | vision | - | precise | how a document recreated in LaTeX is written |
-| `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
-| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | which pages of a document are ads |
-| `scan-sheets` (whether a scanned sheet shows two pages, `ocr-document -A`) | vision | - | light | - |
+| `document-latex` (a scanned page as LaTeX, `ocr-documents -f tex`) | vision | - | precise | how a document recreated in LaTeX is written |
+| `document-tikz` (a scanned drawing as TikZ, `ocr-documents -t`) | vision | reasoning | precise | - |
+| `document-ads` (advertisement and promotional pages, `ocr-documents -A`) | vision | - | light | which pages of a document are ads |
+| `scan-sheets` (whether a scanned sheet shows two pages, `ocr-documents -A`) | vision | - | light | - |
 | `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light | - |
 | `music-search` | web | reasoning | balanced | - |
 | `podcast-ads` | - | reasoning | balanced | which parts of a podcast episode are ads |
@@ -380,7 +380,7 @@ A task that needs something no model has says which trait was missing, and:
   - the comic empty-page check;
   - `book-image-check`, which falls back to the fixed junk-name substrings.
 - **Is refused before any work**: the chapter commands,
-  `convert-video -A` and `ocr-document -f` with a recreated form.
+  `convert-video -A` and `ocr-documents -f` with a recreated form.
 
 Overriding it:
 
@@ -429,7 +429,7 @@ items share what the model has to work out first. Each has a
 | `subtitle-ocr` | a subtitle's line pictures | `subtitleOcrBatch` | 16 |
 | `pdf-ocr` | the printed lines of a scanned PDF's pages | `pdfOcrBatch` | 32 |
 | `pdf-structure` | the lines of a scanned PDF that could be headings | `pdfStructureBatch` | 60 |
-| `document-ads` | a document's pages, in reading order (`ocr-document -A`, any PDF with `-O ads`) | `documentAdsBatch` | 8 |
+| `document-ads` | a document's pages, in reading order (`ocr-documents -A`, any PDF with `-O ads`) | `documentAdsBatch` | 8 |
 | `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`videoserver-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
@@ -527,10 +527,10 @@ Every task:
 | `subtitle-ocr` | yes | yes, full batches | no | no |
 | `pdf-ocr` | yes | yes, full batches of several pages | no | no |
 | `pdf-structure` | headings yes, a figure a request | yes | no | no |
-| `document-latex` | no: a page a request | yes | no | `ocr-document`, documents sharing the lanes |
-| `document-tikz` | no: a drawing a request | yes | no | `ocr-document`, documents sharing the lanes |
-| `document-ads` | yes | no: vision | no | `ocr-document` |
-| `scan-sheets` | no: a sheet a request, eight a document at most | yes | no | `ocr-document` |
+| `document-latex` | no: a page a request | yes | no | `ocr-documents`, documents sharing the lanes |
+| `document-tikz` | no: a drawing a request | yes | no | `ocr-documents`, documents sharing the lanes |
+| `document-ads` | yes | no: vision | no | `ocr-documents` |
+| `scan-sheets` | no: a sheet a request, eight a document at most | yes | no | `ocr-documents` |
 | `book-image-check` | yes | no: vision | no | `ingest-books` |
 | `comic-page-check` | yes | no: vision | no | `convert-comics` |
 | `comic-ads` | yes | no: vision | no | `convert-comics` |

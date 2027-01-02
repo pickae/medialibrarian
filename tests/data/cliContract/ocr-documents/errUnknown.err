@@ -1,7 +1,7 @@
-Directory "no-such-dir" does not exist.
+Unknown option: --no-such-option
 
 Usage:
-    ocr-document [options] <input> <outputDir>
+    ocr-documents [options] <input> <outputDir>
 
 Each scanned document in <input>, a folder, gets a searchable PDF (or DjVu
 with -f djvu) in <outputDir>, in the same sub-folder structure:
@@ -81,3 +81,5 @@ Options:
                     repeatable. A secret is refused - the settings file is where
                     it goes. The settings page lists the names.
 
+
+Nothing was changed.

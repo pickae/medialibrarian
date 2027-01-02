@@ -16,7 +16,7 @@ from the command's `-h`; read it before choosing options.
 | `convert-and-concat` | both of the above in one go, from folders or archives | docs/commands/convert-and-concat.md, `-h` |
 | `convert-images` | images are to be converted to AVIF, WebP, JPEG XL or JPEG | docs/commands/convert-images.md, `-h` |
 | `convert-comics` | comic archives and comic PDFs are to be recompressed, or comics packed or updated losslessly | docs/commands/convert-comics.md, `-h` |
-| `ocr-document` | scanned PDFs, DjVu files, page images or archives of them are to become searchable PDFs or DjVu, or recreated as LaTeX, HTML or EPUB, or have their ad pages removed | docs/commands/ocr-document.md, `-h` |
+| `ocr-documents` | scanned PDFs, DjVu files, page images or archives of them are to become searchable PDFs or DjVu, or recreated as LaTeX, HTML or EPUB, or have their ad pages removed | docs/commands/ocr-documents.md, `-h` |
 | `read-library` | e-books are to be read aloud into audiobooks | docs/commands/read-library.md, `-h` |
 
 ## Before a run

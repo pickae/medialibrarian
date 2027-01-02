@@ -1,4 +1,4 @@
-"""ocr-document: which documents a tree holds, and what becomes of each."""
+"""ocr-documents: which documents a tree holds, and what becomes of each."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from medialib.cli import ocr_document
+from medialib.cli import ocr_documents
 from medialib.lib import (
     aiads,
     aidocumentads,
@@ -47,7 +47,7 @@ def _zip(path, *names):
 class TestDocuments:
     def _found(self, root):
         return {one.target: [os.path.basename(name) for name in one.members]
-                for one in ocr_document.documents(str(root))}
+                for one in ocr_documents.documents(str(root))}
 
     def test_pdfs_and_folders_of_images(self, tmp_path):
         _touch(tmp_path, "a/Report.PDF", "a/letter/page 10.jpg",
@@ -133,7 +133,7 @@ def tools(monkeypatch):
 @pytest.mark.fs
 class TestSearchable:
     def _run(self, tmp_path, *options):
-        return ocr_document.main(
+        return ocr_documents.main(
             [*options, str(tmp_path / "in"), str(tmp_path / "out")])
 
     def _held(self, tmp_path):
@@ -156,7 +156,7 @@ class TestSearchable:
         _touch(tmp_path / "in", "report.pdf", "other.pdf")
         _zip(tmp_path / "book.zip", "2.jpg", "1.jpg")
         for name in ("in/report.pdf", "book.zip"):
-            assert ocr_document.main([str(tmp_path / name), str(tmp_path / "out")]) == 0
+            assert ocr_documents.main([str(tmp_path / name), str(tmp_path / "out")]) == 0
         assert self._held(tmp_path) == {"report.pdf": "read x",
                                         "book.pdf": "read 1.jpg;2.jpg;"}
 
@@ -307,7 +307,7 @@ def looking(monkeypatch):
 @pytest.mark.fs
 class TestOnlyAds:
     def _run(self, tmp_path, *options, given="in"):
-        return ocr_document.main(["-O", "ads", *options, str(tmp_path / given),
+        return ocr_documents.main(["-O", "ads", *options, str(tmp_path / given),
                                   str(tmp_path / "out")])
 
     def _held(self, tmp_path):
@@ -402,7 +402,7 @@ class TestOnlyAds:
 class TestOnlyAdsOfRealFiles:
     def _run(self, monkeypatch, src, out, *ads):
         monkeypatch.setattr(aidocumentads, "verdicts", _verdicts(ads))
-        return ocr_document.main(["-O", "ads", str(src), str(out)])
+        return ocr_documents.main(["-O", "ads", str(src), str(out)])
 
     def _text(self, path):
         return subprocess.run(["pdftotext", str(path), "-"], check=True,
@@ -477,7 +477,7 @@ class TestLatex:
     def test_a_folder_for_each(self, tmp_path, capsys):
         _touch(tmp_path / "in", "a/report.pdf")
         _touch(tmp_path / "out", "a/report/figures/old.png", "a/report/notes.txt")
-        assert ocr_document.main(["-At", str(tmp_path / "in"),
+        assert ocr_documents.main(["-At", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == [("report.pdf", True)]
         assert sorted(path.name for path in (tmp_path / "out").rglob("*")
@@ -490,7 +490,7 @@ class TestLatex:
 
     def test_it_is_made_from_the_straightened_pages(self, tmp_path, capsys):
         _touch(tmp_path / "in", "crooked.pdf")
-        assert ocr_document.main(["-A", "-f", "tex", str(tmp_path / "in"),
+        assert ocr_documents.main(["-A", "-f", "tex", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == [("straight.pdf", False)]
         assert self.turned == ({1: 90}, [1, 3])
@@ -499,13 +499,13 @@ class TestLatex:
     def test_a_project_that_is_there_is_left(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/main.tex")
-        assert ocr_document.main(["-A", "-f", "tex", str(tmp_path / "in"),
+        assert ocr_documents.main(["-A", "-f", "tex", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == []
 
     def test_html_and_epub_are_written_when_asked(self, tmp_path, capsys):
         _touch(tmp_path / "in", "a/report.pdf")
-        assert ocr_document.main(["-A", "-f", "html,epub",
+        assert ocr_documents.main(["-A", "-f", "html,epub",
                                   str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.formats == ("html", "epub")
@@ -519,14 +519,14 @@ class TestLatex:
     def test_a_page_that_is_there_is_left(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/index.html")
-        assert ocr_document.main(["-A", "-f", "html", str(tmp_path / "in"),
+        assert ocr_documents.main(["-A", "-f", "html", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == []
 
     def test_every_form_asked_for_must_be_there(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/index.html")
-        assert ocr_document.main(["-A", "-f", "html,epub", str(tmp_path / "in"),
+        assert ocr_documents.main(["-A", "-f", "html,epub", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         # The epub was missing, so the document is made again - both forms.
         assert len(self.asked) == 1
@@ -534,7 +534,7 @@ class TestLatex:
 
     def test_latex_is_another_name_for_tex(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
-        assert ocr_document.main(["-A", "-f", "latex", str(tmp_path / "in"),
+        assert ocr_documents.main(["-A", "-f", "latex", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == [("report.pdf", False)]
         assert self.formats == ("tex",)
@@ -542,7 +542,7 @@ class TestLatex:
 
     def test_the_two_names_together_are_one_format(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
-        assert ocr_document.main(["-A", "-f", "tex,latex", str(tmp_path / "in"),
+        assert ocr_documents.main(["-A", "-f", "tex,latex", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         # One project, not two: the pair settles to a single format.
         assert len(self.asked) == 1
@@ -550,7 +550,7 @@ class TestLatex:
 
     def test_tikz_needs_the_project_it_draws_into(self, tmp_path, capsys):
         _touch(tmp_path / "in", "report.pdf")
-        done = ocr_document.main(["-A", "-t", "-f", "html",
+        done = ocr_documents.main(["-A", "-t", "-f", "html",
                                   str(tmp_path / "in"),
                                   str(tmp_path / "out")])
         assert done == 1
@@ -559,7 +559,7 @@ class TestLatex:
 
     def test_a_word_f_does_not_know_is_named(self, tmp_path, capsys):
         _touch(tmp_path / "in", "report.pdf")
-        done = ocr_document.main(["-A", "-f", "book", str(tmp_path / "in"),
+        done = ocr_documents.main(["-A", "-f", "book", str(tmp_path / "in"),
                                   str(tmp_path / "out")])
         assert done == 1
         said = capsys.readouterr().err
@@ -572,7 +572,7 @@ class TestLatex:
 @pytest.mark.parametrize("options", [["-f", "tex"], ["-t"]])
 def test_latex_is_refused_without_a_model_s_leave(sandbox, options):
     (sandbox.work / "in").mkdir()
-    done = sandbox.run("ocr-document", *options, "in", "out",
+    done = sandbox.run("ocr-documents", *options, "in", "out",
                        env={runcontext.AI_VARIABLE: ""})
     assert done.returncode == 1 and "needs -A" in done.stderr
     assert not (sandbox.work / "out").exists()
@@ -583,7 +583,7 @@ def test_latex_is_refused_without_a_model_s_leave(sandbox, options):
     (("-A", "-f", "tex"), "Option -c hides"), (("-A", "-O", "ads"), "and -c does")])
 def test_the_crop_is_refused_where_there_is_no_margin(sandbox, options, why):
     _touch(sandbox.work, "in/a.pdf")
-    done = sandbox.run("ocr-document", "-c", *options, "in", "out")
+    done = sandbox.run("ocr-documents", "-c", *options, "in", "out")
     assert done.returncode == 1 and why in done.stderr
     assert not (sandbox.work / "out").exists()
 
@@ -591,10 +591,10 @@ def test_the_crop_is_refused_where_there_is_no_margin(sandbox, options, why):
 @pytest.mark.fs
 def test_only_ads_is_refused_without_a_model_s_leave(sandbox):
     _touch(sandbox.work, "in/a.pdf")
-    done = sandbox.run("ocr-document", "-O", "ads", "in", "out",
+    done = sandbox.run("ocr-documents", "-O", "ads", "in", "out",
                        env={runcontext.AI_VARIABLE: ""})
     assert done.returncode == 1 and "needs -A" in done.stderr
-    done = sandbox.run("ocr-document", "-O", "text", "in", "out")
+    done = sandbox.run("ocr-documents", "-O", "text", "in", "out")
     assert done.returncode == 1 and "must be one of: ads" in done.stderr
     assert not (sandbox.work / "out").exists()
 
@@ -602,7 +602,7 @@ def test_only_ads_is_refused_without_a_model_s_leave(sandbox):
 @pytest.mark.fs
 def test_a_file_is_never_written_over(sandbox):
     _touch(sandbox.work, "in/a.pdf")
-    done = sandbox.run("ocr-document", "-R", "output", "in/a.pdf", "in")
+    done = sandbox.run("ocr-documents", "-R", "output", "in/a.pdf", "in")
     assert done.returncode == 1 and "Refusing" in done.stderr
     assert (sandbox.work / "in" / "a.pdf").read_bytes() == b"x"
 
@@ -610,7 +610,7 @@ def test_a_file_is_never_written_over(sandbox):
 @pytest.mark.fs
 def test_an_input_without_documents_is_said(sandbox):
     _touch(sandbox.work, "in/notes.txt")
-    done = sandbox.run("ocr-document", "in", "out")
+    done = sandbox.run("ocr-documents", "in", "out")
     assert done.returncode == 1 and "PDFs, DjVu files, page images" in (
         done.stdout + done.stderr)
 
@@ -618,14 +618,14 @@ def test_an_input_without_documents_is_said(sandbox):
 @pytest.mark.fs
 def test_an_output_inside_the_input_is_refused(sandbox):
     _touch(sandbox.work, "in/a.pdf")
-    assert sandbox.run("ocr-document", "in", "in/out").returncode == 1
+    assert sandbox.run("ocr-documents", "in", "in/out").returncode == 1
     assert not (sandbox.work / "in" / "out").exists()
 
 
 @pytest.mark.fs
 class TestDjvu:
     def _run(self, tmp_path, *options, given="in"):
-        return ocr_document.main(
+        return ocr_documents.main(
             [*options, str(tmp_path / given), str(tmp_path / "out")])
 
     def _held(self, tmp_path):
@@ -640,7 +640,7 @@ class TestDjvu:
         _zip(tmp_path / "mix.zip", "a.pdf", "b.djvu")
         found = {one.target.replace("\\", "/"): [
                      os.path.basename(m) for m in one.members]
-                 for one in ocr_document.documents(str(tmp_path))}
+                 for one in ocr_documents.documents(str(tmp_path))}
         assert found == {
             "manual": [], "scan": [], "one": ["book.djvu"],
             "mix/a": ["a.pdf"], "mix/b": ["b.djvu"]}
@@ -650,7 +650,7 @@ class TestDjvu:
         assert self._run(tmp_path) == 0
         assert self._held(tmp_path) == {
             "manual.pdf": "read djvu:x", "short.pdf": "read djvu:x"}
-        assert ocr_document.main(
+        assert ocr_documents.main(
             [str(tmp_path / "in" / "manual.djvu"),
              str(tmp_path / "single")]) == 0
         assert (tmp_path / "single" / "manual.pdf").read_text(
@@ -775,7 +775,7 @@ class TestDjvu:
             aidocumentads, "filter_pdf_ads",
             lambda src, *_a, **_k: aidocumentads.Checked(src))
         monkeypatch.setattr(pdfocr, "is_signed", lambda _p: False)
-        assert ocr_document.main(
+        assert ocr_documents.main(
             ["-O", "ads", str(tmp_path / "in"), str(tmp_path / "out")]) == 0
         assert self._held(tmp_path) == {"clean.pdf": "x"}
         assert "1 DjVu document(s) are left out" in capsys.readouterr().err
