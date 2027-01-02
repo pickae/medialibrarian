@@ -279,11 +279,14 @@ on its picture rather than on its bands.
 ## Quality and grain
 
 **How hard each file is encoded is decided per file, not per preset.** A preset
-states one quality level, and that level is then moved by the tier the file is
-*encoded* at — a 2160p file two levels softer, an SD file two levels harder — since
-the same number does not buy the same visible quality across the ladder. A source
-capped by `-m` is judged by the size it comes out at, not the one it arrived at.
-`-Q` names a level yourself and turns the bias off.
+states one quality level, and that level is then moved along a log₂ curve over
+the frame's 16:9-equivalent display width (anchored at 1080p = `0`, 3.5 levels
+per doubling, clamped to `-6..+2`) — so 2160p encodes two levels softer, 720p
+two levels harder, and SD three to six levels harder depending on how small it
+is, with cropped scope frames and non-square pixels (SAR) judged at their real
+displayed size. A source capped by `-m` or enlarged by `-u` is judged by the
+size it comes out at, not the one it arrived at. `-Q` names a level yourself
+and turns the bias off.
 
 **Film grain follows the source.** An encode at a sensible size loses most of a film's
 grain, and AV1 has every player draw some back. Every preset that synthesises grain

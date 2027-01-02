@@ -220,3 +220,26 @@ class TestTheSelectableTiers:
         offered = res.spellings()
         for tier in res.TABLE:
             assert tier.name in offered
+
+
+class TestEffectiveWidth:
+    """The 16:9-equivalent display width of a frame: handles cropped scope,
+    4:3 / vertical frames, anamorphic SAR, and half-read dimensions."""
+
+    @pytest.mark.parametrize("width,height,sar,expected", [
+        (3840, 2160, "", 3840),
+        (3836, 1600, "1:1", 3836),
+        (2880, 2160, "1:1", 3840),
+        (1916, 800, "", 1916),
+        (1440, 1080, "1:1", 1920),
+        (1440, 1080, "4:3", 1920),
+        (720, 576, "64:45", 1024),
+        (720, 480, "32:27", 853),
+        (720, 480, "8:9", 853),
+        ("", 2160, "", 3840),
+        ("", "", "", 0),
+        (0, 0, "", 0),
+    ])
+    def test_effective_width(self, width, height, sar, expected):
+        assert res.effective_width(width, height, sar) == expected
+

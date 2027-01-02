@@ -500,11 +500,11 @@ def _summarise(settings, video_args: str, grain: str) -> None:
             "is applied." % (rules.video_quality_flag(settled),
                              settings.quality))
     else:
-        log("Video quality: %s, biased per file by the tier it is ENCODED "
+        log("Video quality: %s, biased per file by the size it is ENCODED "
             "at." % ("each file's chosen profile default"
                      if settings.auto_video_profile else
                      "the %s profile default above" % settings.video_profile))
-        runlog.detail("Video quality: the bias ladder is %s; -Q pins the "
+        runlog.detail("Video quality: the bias curve is %s; -Q pins the "
                       "level instead."
                       % rules.quality_bias_spellings(settings.max_resolution))
 

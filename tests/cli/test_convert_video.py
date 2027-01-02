@@ -200,21 +200,30 @@ class TestEncodersTheRowsHaveNeverSeen:
 
 class TestQualityBias:
     """Signed, and to be ADDED, so positive means a higher CRF/CQ: softer and
-    smaller. The tier comes from the shared ladder, which is why a non-16:9 source
-    that fills only one axis is still biased as the tier it does the work of."""
+    smaller. A continuous log2 curve over 16:9-equivalent display width,
+    anchored at 1080p = 0 and clamped to [-6, +2]."""
 
     @pytest.mark.parametrize("width,height,expected", [
-        (7680, 4320, 3), (3840, 2160, 2), (2560, 1440, 1),
-        (1920, 1080, 0), (1280, 720, -1), (854, 480, -2),
+        (7680, 4320, 2), (3840, 2160, 2), (2560, 1440, 1),
+        (1920, 1080, 0), (1280, 720, -2), (1024, 576, -3),
+        (854, 480, -4), (640, 360, -6), (320, 240, -6),
     ])
-    def test_each_tier_moves_the_level_by_its_row(self, width, height,
-                                                  expected):
+    def test_each_size_follows_the_curve(self, width, height, expected):
         assert cv.quality_bias_for(width, height) == expected
 
-    @pytest.mark.parametrize("width,height", [(2880, 2160), (3840, 1600)])
-    def test_a_non_16_9_source_is_biased_as_the_tier_it_reaches(self, width,
-                                                               height):
-        assert cv.quality_bias_for(width, height) == 2
+    @pytest.mark.parametrize("width,height,expected", [
+        (2880, 2160, 2), (3840, 1600, 2), (3836, 1600, 2),
+        (1916, 800, 0), (1440, 1080, 0),
+    ])
+    def test_cropped_scope_and_4_3_frames_avoid_tier_cliffs(
+            self, width, height, expected):
+        assert cv.quality_bias_for(width, height) == expected
+
+    def test_anamorphic_sar_is_judged_at_displayed_width(self):
+        # 720x576 with 64:45 SAR displays 1024 wide (-3); 720x480 with 32:27
+        # displays 853 wide (-4).
+        assert cv.quality_bias_for(720, 576, "64:45") == -3
+        assert cv.quality_bias_for(720, 480, "32:27") == -4
 
     def test_an_unreadable_size_is_not_biased_in_either_direction(self):
         """The profile's own level stands rather than a guess."""
@@ -222,27 +231,25 @@ class TestQualityBias:
 
 
 class TestQualityBiasSpellings:
-    """Generated from the table, so the run cannot advertise a bias it will not
+    """Generated from the curve, so the run cannot advertise a bias it will not
     apply."""
 
     def test_it_leads_with_the_top_tier(self):
-        assert cv.quality_bias_spellings().startswith("4320p +3, 2160p +2")
+        assert cv.quality_bias_spellings().startswith("4320p +2, 2160p +2")
 
     def test_the_neutral_rung_is_not_written_as_plus_zero(self):
         """Which would only look like a decision that was made."""
         assert "1080p 0," in cv.quality_bias_spellings()
 
     def test_every_tier_is_spelled_with_the_bias_it_gets(self):
-        """Every rung of the ladder, the floor below it and a size nobody could
-        read, each with the sign of the bias a file that size is encoded with."""
+        """Every rung of the ladder, the SD range below it and a size nobody
+        could read, each with the sign of the bias a file that size gets."""
         spelled = cv.quality_bias_spellings().split(", ")
-        sizes = [(tier.name, tier.width, tier.height)
-                 for tier in resolutions.TABLE]
-        sizes += [(resolutions.SUB_TIER, 640, 360),
-                  (resolutions.UNKNOWN_TIER, None, None)]
-        for name, width, height in sizes:
-            bias = cv.quality_bias_for(width, height)
-            assert "%s %s" % (name, "%+d" % bias if bias else "0") in spelled
+        for tier in resolutions.TABLE:
+            bias = cv.quality_bias_for(tier.width, tier.height)
+            assert "%s %s" % (tier.name, "%+d" % bias if bias else "0") in spelled
+        assert "SD -3..-6" in spelled
+        assert "unknown 0" in spelled
 
 
 class TestChunkCount:
@@ -553,7 +560,7 @@ class TestApplyVideoQuality:
                 "-c:v libsvtav1 -crf 18 -preset 6"
 
     @pytest.mark.parametrize("width,height,expected", [
-        (3840, 2160, 32), (1920, 1080, 30), (854, 480, 28),
+        (3840, 2160, 32), (1920, 1080, 30), (1280, 720, 28), (854, 480, 26),
     ])
     def test_without_one_the_rows_level_moves_with_the_tier(self, width,
                                                             height, expected):
@@ -877,7 +884,7 @@ class TestBuildVideoArgs:
         assert "-crf 26 " in build("-c:v libsvtav1 -crf 26",
                                    dimensions=("720", "480"),
                                    upscale_size="1920x1080")
-        assert "-crf 24 " in build("-c:v libsvtav1 -crf 26",
+        assert "-crf 22 " in build("-c:v libsvtav1 -crf 26",
                                    dimensions=("720", "480"))
 
 

@@ -1146,19 +1146,19 @@ class TestTheVerbosePreparation:
         assert ("clip.mkv: 2 chunk(s) - the 1080p tier, scaled to 16 cores"
                 in details)
 
-    def test_a_file_the_bias_moved_is_said_with_its_tier(self, prepared):
+    def test_a_file_the_bias_moved_is_said_with_its_size(self, prepared):
         _plan, details = prepared(dims=("3840", "2160", "progressive", "1:1"))
-        assert ("clip.mkv: quality 24 -> 26, biased +2 for the 2160p tier "
+        assert ("clip.mkv: quality 24 -> 26, biased +2 for the 3840x2160 frame "
                 "it is encoded at" in details)
 
     def test_a_file_the_bias_only_capped_is_said_with_the_ceiling(
             self, prepared, monkeypatch):
         monkeypatch.setattr(rules, "video_profiles",
-                            lambda: "testHigh|-c:v libsvtav1 -crf 61 "
+                            lambda: "testHigh|-c:v libsvtav1 -crf 62 "
                                     "-preset 5")
         _plan, details = prepared(dims=("7680", "4320", "progressive", "1:1"),
                                   video_profile="testHigh")
-        assert ("clip.mkv: quality 61 -> 63, biased +3 for the 4320p tier "
+        assert ("clip.mkv: quality 62 -> 63, biased +2 for the 7680x4320 frame "
                 "it is encoded at, stopped at 63, the encoder's maximum"
                 in details)
 
