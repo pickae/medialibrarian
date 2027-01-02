@@ -234,3 +234,23 @@ class TestTheBetterPdf:
 
     def test_an_unreadable_file_is_never_the_better_one(self):
         assert not papers.better(self.V2, Kind.UNKNOWN, self.V1, Kind.SCAN)[0]
+
+
+class TestPrintedDate:
+    @pytest.mark.parametrize("text,date", [
+        ("Voss\nDecember 30, 2026\nAbstract", "2026-12-30"),
+        ("Anonymous manuscript\n25 August 2026\nAbstract", "2026-08-25"),
+        ("published July 5th, 2016 by the press", "2016-07-05"),
+        ("Manuscrit du 3 août 2026", "2026-08-03"),
+        ("dated 2026-02-12 on the preprint server", "2026-02-12"),
+        # the first printed day wins, whichever kind of statement it is
+        ("list compiled October 31, 2025; paper dated November 20, 2025",
+         "2025-10-31"),
+        # an impossible day is passed over for the next
+        ("February 30, 2026 never happened; June 1, 2026 did", "2026-06-01"),
+        # a month with no day is not what this is for
+        ("submitted December 2026", ""),
+        ("no date prints here", ""),
+    ])
+    def test_the_first_full_day_it_prints(self, text, date):
+        assert papers.printed_date(text) == date

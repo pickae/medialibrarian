@@ -755,6 +755,52 @@ class TestMoveUsedAndOverrides:
         assert len(shown) == 1
 
 
+class TestIdentifiedDate:
+    def test_a_printed_day_upgrades_a_month_only_answer(self):
+        assert ingest_papers._identified_date(
+            "2026-12", "Voss\nDecember 30, 2026\nAbstract") == "2026-12-30"
+
+    def test_an_empty_answer_takes_a_printed_day(self):
+        assert (ingest_papers._identified_date(
+            "", "dated June 1, 2016") == "2016-06-01")
+
+    def test_a_fuller_reading_stands_against_a_printed_one(self):
+        assert (ingest_papers._identified_date(
+            "2026-12-31", "dated December 30, 2026") == "2026-12-31")
+
+    def test_nothing_printed_keeps_what_the_model_read(self):
+        assert (ingest_papers._identified_date(
+            "2026-12", "no dates here") == "2026-12")
+
+    def test_the_day_the_paper_prints_beats_the_models_month(
+            self, world, tmp_path, monkeypatch):
+        page = "https://example.org/tides"
+
+        class Model:
+            def lanes(self):
+                return 1
+
+        def identify(_name, _text, *, address="", **_kw):
+            return (Paper(TITLE, [Creator("Ilse", "Voss")], "2026-12")
+                    if address else None)
+
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setattr(ingest_papers.llmroster, "optional",
+                            lambda _task: ([Model()], ""))
+        monkeypatch.setattr(ingest_papers.aipaper, "read_page",
+                            lambda *_a, **_kw: None)
+        monkeypatch.setattr(ingest_papers.paperpdf, "pictures",
+                            lambda *_a, **_kw: [])
+        monkeypatch.setattr(ingest_papers.aipaper, "identify", identify)
+        tsv = tmp_path / "overrides.tsv"
+        tsv.write_text("known.pdf\t%s\t\n" % page, encoding="utf-8")
+        world.put("known.pdf", world.holds(
+            b"a", text=TITLE + "\nIlse Voss\nDecember 30, 2026\nAbstract\n"))
+        report = world.ingest(Catalogue(), overrides=str(tsv))
+        assert len(report.added) == 1
+        assert world.items()[0].date == "2026-12-30"
+
+
 class TestReferenceListAndNewPhases:
     def test_ingest_list_adds_reference_and_attaches_oa_pdf(self, world,
                                                             tmp_path):

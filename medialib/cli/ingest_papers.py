@@ -430,8 +430,10 @@ class Run:
         url = guess.url or facts.address
         if paper is None and url:
             # No catalogue has it: the model's own reading, without the
-            # identifiers that led nowhere.
-            paper = replace(guess, doi="", arxiv="", url=url)
+            # identifiers that led nowhere. Its date gives way to a fuller
+            # one the paper itself prints.
+            paper = replace(guess, doi="", arxiv="", url=url,
+                            date=_identified_date(guess.date, facts.text))
         return Found(facts, self._latest(paper)) if paper else found
 
     def _point(self, found: list[Found]) -> None:
@@ -1400,6 +1402,16 @@ def _one_paper(one: Item, other: Item) -> bool:
             and bool({one.item_type, other.item_type}
                      & {"preprint", "document"}
                      or one.item_type == other.item_type))
+
+
+def _identified_date(guess_date: str, text: str) -> str:
+    """``guess_date``, upgraded to a fuller date the paper itself prints:
+    ``fuller_date`` keeps the guess wherever a printed one contradicts it or
+    adds nothing to it."""
+    printed = papers.printed_date(text)
+    if not printed:
+        return guess_date
+    return aipaper.fuller_date(guess_date, printed) or guess_date
 
 
 def pdfs_under(root: str) -> list[str]:

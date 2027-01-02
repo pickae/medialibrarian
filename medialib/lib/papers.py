@@ -215,6 +215,28 @@ def year_of(date: str) -> str:
     return match.group(1) if match else ""
 
 
+# Datelines as printing sets them, in every language the months table knows:
+# "December 30, 2026", "July 5th, 2016", "25 August 2026", or ISO numerals.
+_MONTH_WORDS = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_PRINTED_DATE = re.compile(
+    r"\b(?:" + _MONTH_WORDS + r")\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:" + _MONTH_WORDS + r"),?\s+\d{4}"
+    r"|\b\d{4}-\d{1,2}-\d{1,2}\b", re.IGNORECASE)
+
+
+def printed_date(text: str) -> str:
+    """The first full day ``text`` prints - a prose dateline or an ISO one -
+    as ISO, or "" where it prints no day. A month alone does not count: this
+    holds a paper to the day its own pages give. Where several days print,
+    the first wins, which on opening pages is the paper's own; an impossible
+    day (February 30) is passed over for the next."""
+    for found in _PRINTED_DATE.finditer(text or ""):
+        iso = iso_date(found.group(0).strip(" ,"))
+        if len(iso) == 10:
+            return iso
+    return ""
+
+
 # --- the name of the file -------------------------------------------------------
 
 # The markup Zotero takes in a title: <i>, <sub> and their like.
